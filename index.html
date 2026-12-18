@@ -1,0 +1,213 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Video Translator</title>
+
+<style>
+body {
+  background: #101827;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+  padding: 20px;
+}
+input, button, select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px;
+  margin: 8px 0;
+  border-radius: 10px;
+  border: none;
+  font-size: 16px;
+}
+button {
+  background: #2878ff;
+  color: white;
+}
+select, input {
+  background: white;
+  color: black;
+}
+#status {
+  color: #80b5ff;
+  margin: 15px;
+}
+#translation {
+  font-size: 21px;
+  margin-top: 20px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🎬 Video Translator</h1>
+<p>Перевод английской речи на русский</p>
+
+<input id="videoUrl" placeholder="Вставь ссылку на видео">
+<button onclick="openVideo()">Открыть видео</button>
+
+<h3>🎙️ Голос перевода</h3>
+
+<select id="voiceChoice">
+  <option value="female">Женский голос</option>
+  <option value="male">Мужской голос</option>
+</select>
+
+<div id="status">Ожидание запуска</div>
+
+<div id="translation">Здесь появится перевод</div>
+
+<button onclick="startListening()">🎤 Включить микрофон</button>
+<button onclick="stopListening()">⏹ Остановить</button>
+
+<script>
+let recognition;
+let running = false;
+let shouldRun = false;
+
+function openVideo() {
+  const url = document.getElementById("videoUrl").value.trim();
+
+  if (!/^https?:\/\//i.test(url)) {
+    alert("Вставь правильную ссылку на видео");
+    return;
+  }
+
+  window.open(url, "_blank");
+}
+
+function startListening() {
+  const SpeechRecognition =
+    window.SpeechRecognition ||
+    window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    alert("Попробуй открыть приложение через Chrome");
+    return;
+  }
+
+  if (running) return;
+
+  shouldRun = true;
+
+  recognition = new SpeechRecognition();
+  recognition.lang = "en-US";
+  recognition.continuous = true;
+  recognition.interimResults = false;
+
+  recognition.onstart = () => {
+    running = true;
+    document.getElementById("status").textContent =
+      "🎤 Слушаю английскую речь...";
+  };
+
+  recognition.onresult = (event) => {
+    const text =
+      event.results[event.results.length - 1][0].transcript;
+
+    translate(text);
+  };
+
+  recognition.onerror = (event) => {
+    document.getElementById("status").textContent =
+      "Ошибка: " + event.error;
+  };
+
+  recognition.onend = () => {
+    running = false;
+
+    if (shouldRun) {
+      setTimeout(() => {
+        if (shouldRun) {
+          try {
+            recognition.start();
+          } catch (e) {}
+        }
+      }, 500);
+    }
+  };
+
+  recognition.start();
+}
+
+async function translate(text) {
+  try {
+    document.getElementById("status").textContent =
+      "Перевожу...";
+
+    const url =
+      "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ru&dt=t&q=" +
+      encodeURIComponent(text);
+
+    const response = await fetch(url);
+    const data = await response.json();
+
+    const result = data[0]
+      .map(item => item[0])
+      .join("");
+
+    document.getElementById("translation").textContent =
+      result;
+
+    speakRussian(result);
+
+    document.getElementById("status").textContent =
+      "Перевод готов";
+  } catch (error) {
+    document.getElementById("status").textContent =
+      "Не удалось выполнить перевод";
+  }
+}
+
+function speakRussian(text) {
+  speechSynthesis.cancel();
+
+  const speech = new SpeechSynthesisUtterance(text);
+  speech.lang = "ru-RU";
+  speech.rate = 1;
+
+  const choice =
+    document.getElementById("voiceChoice").value;
+
+  const voices = speechSynthesis.getVoices()
+    .filter(v => v.lang.toLowerCase().startsWith("ru"));
+
+  const selectedVoice = voices.find(v => {
+    const name = v.name.toLowerCase();
+
+    if (choice === "female") {
+      return /female|жен|milena|alena/i.test(name);
+    }
+
+    return /male|муж|dmitry|yuri/i.test(name);
+  });
+
+  if (selectedVoice) {
+    speech.voice = selectedVoice;
+  }
+
+  speechSynthesis.speak(speech);
+}
+
+function stopListening() {
+  shouldRun = false;
+
+  if (recognition) {
+    recognition.stop();
+    recognition = null;
+  }
+
+  running = false;
+  speechSynthesis.cancel();
+
+  document.getElementById("status").textContent =
+    "Перевод остановлен";
+}
+</script>
+
+</body>
+</html>
