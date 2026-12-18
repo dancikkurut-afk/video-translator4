@@ -7,207 +7,405 @@
 <title>Video Translator</title>
 
 <style>
+* { box-sizing: border-box; }
+
 body {
-  background: #101827;
+  margin: 0;
+  padding: 20px;
+  background: #101323;
   color: white;
   font-family: Arial, sans-serif;
-  text-align: center;
-  padding: 20px;
 }
-input, button, select {
+
+.container {
+  max-width: 500px;
+  margin: auto;
+}
+
+h1 {
+  text-align: center;
+  color: #7c9cff;
+}
+
+.description {
+  text-align: center;
+  color: #c4c9dc;
+  line-height: 1.5;
+}
+
+.panel {
+  background: #1c2238;
+  padding: 18px;
+  border-radius: 16px;
+  margin-top: 18px;
+}
+
+input, select {
   width: 100%;
-  box-sizing: border-box;
-  padding: 14px;
-  margin: 8px 0;
-  border-radius: 10px;
-  border: none;
+  padding: 13px;
+  margin-top: 10px;
+  border: 1px solid #465071;
+  border-radius: 9px;
+  background: #11182c;
+  color: white;
   font-size: 16px;
 }
+
 button {
-  background: #2878ff;
-  color: white;
+  width: 100%;
+  padding: 14px;
+  margin-top: 12px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
 }
-select, input {
-  background: white;
-  color: black;
+
+.open { background: #526fff; color: white; }
+.start { background: #19a66a; color: white; }
+.stop { background: #d94b58; color: white; }
+
+.result {
+  min-height: 70px;
+  padding: 12px;
+  margin-top: 10px;
+  background: #11182c;
+  border-radius: 9px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
-#status {
-  color: #80b5ff;
-  margin: 15px;
+
+.status {
+  text-align: center;
+  color: #8eb3ff;
+  margin-top: 14px;
 }
-#translation {
-  font-size: 21px;
-  margin-top: 20px;
+
+.small {
+  font-size: 13px;
+  color: #b8bfd3;
+  line-height: 1.5;
 }
 </style>
 </head>
 
 <body>
+<div class="container">
 
 <h1>🎬 Video Translator</h1>
-<p>Перевод английской речи на русский</p>
 
-<input id="videoUrl" placeholder="Вставь ссылку на видео">
-<button onclick="openVideo()">Открыть видео</button>
+<p class="description">
+Перевод английской речи на русский
+прямо на твоём телефоне.
+</p>
 
-<h3>🎙️ Голос перевода</h3>
+<div class="panel">
+  <h3>1. Ссылка на видео</h3>
 
-<select id="voiceChoice">
-  <option value="female">Женский голос</option>
-  <option value="male">Мужской голос</option>
-</select>
+  <input
+    id="videoUrl"
+    type="url"
+    placeholder="Вставь ссылку на видео"
+  >
 
-<div id="status">Ожидание запуска</div>
+  <button class="open" onclick="openVideo()">
+    Открыть видео
+  </button>
 
-<div id="translation">Здесь появится перевод</div>
+  <p class="small">
+    Видео может открыться в другой вкладке или приложении.
+    Вернись к переводчику, чтобы запустить прослушивание.
+  </p>
+</div>
 
-<button onclick="startListening()">🎤 Включить микрофон</button>
-<button onclick="stopListening()">⏹ Остановить</button>
+<div class="panel">
+  <h3>2. Голос перевода</h3>
+
+  <select id="voiceChoice">
+    <option value="female">Женский голос</option>
+    <option value="male">Мужской голос</option>
+  </select>
+
+  <button class="start" onclick="startTranslator()">
+    ▶ Начать перевод
+  </button>
+
+  <button class="stop" onclick="stopTranslator()">
+    ■ Остановить
+  </button>
+
+  <div class="status" id="status">
+    Переводчик выключен
+  </div>
+</div>
+
+<div class="panel">
+  <h3>3. Английская речь</h3>
+  <div class="result" id="englishText">
+    Здесь появится распознанная английская речь.
+  </div>
+
+  <h3>4. Русский перевод</h3>
+  <div class="result" id="russianText">
+    Здесь появится русский перевод.
+  </div>
+</div>
+
+<p class="small">
+  Для работы нужны интернет, разрешение на микрофон
+  и браузер с поддержкой распознавания речи.
+</p>
+
+</div>
 
 <script>
-let recognition;
+const SpeechRecognition =
+  window.SpeechRecognition ||
+  window.webkitSpeechRecognition;
+
+let recognition = null;
 let running = false;
-let shouldRun = false;
+let busy = false;
+let speaking = false;
+let selectedVoice = null;
+
+function setStatus(message) {
+  document.getElementById("status").textContent = message;
+}
 
 function openVideo() {
   const url = document.getElementById("videoUrl").value.trim();
 
-  if (!/^https?:\/\//i.test(url)) {
-    alert("Вставь правильную ссылку на видео");
+  if (!url) {
+    alert("Сначала вставь ссылку на видео.");
     return;
   }
 
-  window.open(url, "_blank");
+  try {
+    const parsed = new URL(url);
+
+    if (parsed.protocol !== "https:" &&
+        parsed.protocol !== "http:") {
+      throw new Error("Неподходящая ссылка");
+    }
+
+    window.open(parsed.href, "_blank");
+  } catch (error) {
+    alert("Проверь ссылку на видео.");
+  }
 }
 
-function startListening() {
-  const SpeechRecognition =
-    window.SpeechRecognition ||
-    window.webkitSpeechRecognition;
+function loadVoice() {
+  const voices = speechSynthesis.getVoices()
+    .filter(v => v.lang.toLowerCase().startsWith("ru"));
 
-  if (!SpeechRecognition) {
-    alert("Попробуй открыть приложение через Chrome");
+  const choice = document.getElementById("voiceChoice").value;
+
+  if (!voices.length) {
+    selectedVoice = null;
     return;
   }
 
-  if (running) return;
+  if (choice === "female") {
+    selectedVoice =
+      voices.find(v => /female|жен|milena|alena/i.test(v.name)) ||
+      voices[0];
+  } else {
+    selectedVoice =
+      voices.find(v => /male|муж|dmitry|yuri/i.test(v.name)) ||
+      voices[voices.length - 1];
+  }
+}
 
-  shouldRun = true;
+speechSynthesis.onvoiceschanged = loadVoice;
+loadVoice();
+
+function createRecognition() {
+  if (!SpeechRecognition) {
+    setStatus("Этот браузер не поддерживает распознавание речи.");
+    return false;
+  }
 
   recognition = new SpeechRecognition();
   recognition.lang = "en-US";
   recognition.continuous = true;
   recognition.interimResults = false;
 
-  recognition.onstart = () => {
-    running = true;
-    document.getElementById("status").textContent =
-      "🎤 Слушаю английскую речь...";
-  };
+  recognition.onresult = async function(event) {
+    let phrase = "";
 
-  recognition.onresult = (event) => {
-    const text =
-      event.results[event.results.length - 1][0].transcript;
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      if (event.results[i].isFinal) {
+        phrase += event.results[i][0].transcript + " ";
+      }
+    }
 
-    translate(text);
-  };
+    phrase = phrase.trim();
 
-  recognition.onerror = (event) => {
-    document.getElementById("status").textContent =
-      "Ошибка: " + event.error;
-  };
+    if (phrase && running && !busy) {
+      busy = true;
 
-  recognition.onend = () => {
-    running = false;
+      document.getElementById("englishText").textContent = phrase;
 
-    if (shouldRun) {
-      setTimeout(() => {
-        if (shouldRun) {
-          try {
-            recognition.start();
-          } catch (e) {}
-        }
-      }, 500);
+      // Останавливаем распознавание на время перевода и озвучки,
+      // чтобы микрофон не путал русский голос с английской речью.
+      try {
+        recognition.stop();
+      } catch (e) {}
+
+      await translateAndSpeak(phrase);
     }
   };
 
-  recognition.start();
+  recognition.onerror = function(event) {
+    if (event.error === "not-allowed" ||
+        event.error === "service-not-allowed") {
+      running = false;
+      setStatus("Разреши доступ к микрофону в настройках браузера.");
+    } else if (event.error === "no-speech") {
+      setStatus("Жду английскую речь...");
+    } else if (event.error !== "aborted") {
+      setStatus("Ошибка распознавания: " + event.error);
+    }
+  };
+
+  recognition.onend = function() {
+    if (running && !busy && !speaking) {
+      setTimeout(startRecognition, 500);
+    }
+  };
+
+  return true;
 }
 
-async function translate(text) {
+function startRecognition() {
+  if (!running || busy || speaking || !recognition) return;
+
   try {
-    document.getElementById("status").textContent =
-      "Перевожу...";
+    recognition.start();
+    setStatus("🎧 Слушаю английскую речь...");
+  } catch (e) {
+    // Браузер может ещё завершать предыдущий запуск.
+  }
+}
+
+async function translateAndSpeak(text) {
+  try {
+    setStatus("Перевожу на русский...");
 
     const url =
-      "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ru&dt=t&q=" +
+      "https://translate.googleapis.com/translate_a/single" +
+      "?client=gtx&sl=en&tl=ru&dt=t&q=" +
       encodeURIComponent(text);
 
     const response = await fetch(url);
+
+    if (!response.ok) {
+      throw new Error("Ошибка перевода");
+    }
+
     const data = await response.json();
 
-    const result = data[0]
+    const translated = data[0]
       .map(item => item[0])
       .join("");
 
-    document.getElementById("translation").textContent =
-      result;
+    document.getElementById("russianText").textContent =
+      translated;
 
-    speakRussian(result);
+    if (!running) {
+      busy = false;
+      return;
+    }
 
-    document.getElementById("status").textContent =
-      "Перевод готов";
+    speakRussian(translated);
+
   } catch (error) {
-    document.getElementById("status").textContent =
-      "Не удалось выполнить перевод";
+    setStatus("Не удалось перевести. Проверь интернет.");
+    busy = false;
+    startRecognition();
   }
 }
 
 function speakRussian(text) {
+  if (!running) {
+    busy = false;
+    return;
+  }
+
   speechSynthesis.cancel();
+  loadVoice();
 
-  const speech = new SpeechSynthesisUtterance(text);
-  speech.lang = "ru-RU";
-  speech.rate = 1;
-
-  const choice =
-    document.getElementById("voiceChoice").value;
-
-  const voices = speechSynthesis.getVoices()
-    .filter(v => v.lang.toLowerCase().startsWith("ru"));
-
-  const selectedVoice = voices.find(v => {
-    const name = v.name.toLowerCase();
-
-    if (choice === "female") {
-      return /female|жен|milena|alena/i.test(name);
-    }
-
-    return /male|муж|dmitry|yuri/i.test(name);
-  });
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "ru-RU";
+  utterance.rate = 1;
+  utterance.pitch = 1;
 
   if (selectedVoice) {
-    speech.voice = selectedVoice;
+    utterance.voice = selectedVoice;
   }
 
-  speechSynthesis.speak(speech);
+  speaking = true;
+  setStatus("🔊 Озвучиваю русский перевод...");
+
+  utterance.onend = function() {
+    speaking = false;
+    busy = false;
+
+    if (running) {
+      startRecognition();
+    } else {
+      setStatus("Переводчик выключен");
+    }
+  };
+
+  utterance.onerror = function() {
+    speaking = false;
+    busy = false;
+
+    if (running) {
+      startRecognition();
+    }
+  };
+
+  speechSynthesis.speak(utterance);
 }
 
-function stopListening() {
-  shouldRun = false;
+function startTranslator() {
+  if (!SpeechRecognition) {
+    setStatus("Открой сайт в поддерживаемом браузере Chrome.");
+    return;
+  }
+
+  if (running) return;
+
+  if (!recognition && !createRecognition()) return;
+
+  running = true;
+  busy = false;
+  speaking = false;
+
+  setStatus("Запрашиваю доступ к микрофону...");
+
+  startRecognition();
+}
+
+function stopTranslator() {
+  running = false;
+  busy = false;
+  speaking = false;
 
   if (recognition) {
-    recognition.stop();
-    recognition = null;
+    try {
+      recognition.stop();
+    } catch (e) {}
   }
 
-  running = false;
   speechSynthesis.cancel();
-
-  document.getElementById("status").textContent =
-    "Перевод остановлен";
+  setStatus("Переводчик выключен");
 }
 </script>
-
 </body>
 </html>
+
