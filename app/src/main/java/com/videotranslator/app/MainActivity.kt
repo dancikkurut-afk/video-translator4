@@ -4,7 +4,6 @@ package com.videotranslator.app
 import android.app.Activity
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
-import android.media.AudioAttributes
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
@@ -17,7 +16,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
     private lateinit var input: EditText
     private lateinit var status: TextView
-
     private var ready = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,7 +49,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val stop = Button(this).apply {
             text = "■ Остановить"
             setOnClickListener {
-                if (::tts.isInitialized) {
+                if (ready) {
                     tts.stop()
                     status.text = "Воспроизведение остановлено"
                 }
@@ -76,42 +74,31 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onInit(result: Int) {
         if (result == TextToSpeech.SUCCESS) {
-
             val language = tts.setLanguage(Locale("ru", "RU"))
 
             ready = language != TextToSpeech.LANG_MISSING_DATA &&
                     language != TextToSpeech.LANG_NOT_SUPPORTED
 
-            tts.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(
-                        AudioAttributes.CONTENT_TYPE_SPEECH
-                    )
-                    .build()
-            )
-
             status.text = if (ready) {
-                "Готово! Подключите наушники или используйте динамик."
+                "Готово к озвучиванию"
             } else {
-                "Русский язык недоступен"
+                "Русский голос недоступен"
             }
-
         } else {
-            status.text = "Ошибка запуска речи"
+            status.text = "Ошибка запуска озвучивания"
         }
     }
 
     private fun speakText() {
-        val text = input.text.toString().trim()
-
         if (!ready) {
-            status.text = "Синтез речи ещё не готов"
+            status.text = "Озвучивание ещё не готово"
             return
         }
 
+        val text = input.text.toString().trim()
+
         if (text.isEmpty()) {
-            status.text = "Введите текст"
+            status.text = "Сначала введите текст"
             return
         }
 
@@ -119,10 +106,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text,
             TextToSpeech.QUEUE_FLUSH,
             null,
-            "translator_speech"
+            "speech"
         )
 
-        status.text = "Воспроизведение..."
+        status.text = "Озвучивание..."
     }
 
     override fun onDestroy() {
