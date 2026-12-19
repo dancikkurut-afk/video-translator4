@@ -1,4 +1,3 @@
-
 name: Build Android APK
 
 on:
@@ -24,19 +23,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Build APK
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: wrapper
+          gradle-version: '8.7'
 
       - name: Compile
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+        run: gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: VideoTranslator-APK
           path: app/build/outputs/apk/debug/*.apk
-          
