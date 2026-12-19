@@ -3,7 +3,9 @@ package com.videotranslator.app
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -21,6 +23,11 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.*
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -40,8 +47,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val modelUrl = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
 
     private lateinit var root: LinearLayout
+    private lateinit var topRow: LinearLayout
+    private lateinit var modeRow: LinearLayout
+    private lateinit var bottomPanel: LinearLayout
+    private lateinit var holder: FrameLayout
+    private lateinit var subsBox: LinearLayout
     private lateinit var tts: TextToSpeech
     private lateinit var translator: Translator
+    private lateinit var exo: ExoPlayer
+    private lateinit var playerView: PlayerView
     private lateinit var urlInput: EditText
     private lateinit var web: WebView
     private lateinit var voiceSpinner: Spinner
@@ -55,6 +69,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var transReady = false
     private var voskReady = false
     private var translating = false
+    private var playerMode = true
+    private var full = false
     private var errorText: String? = null
     private var ruVoices: List<Voice> = emptyList()
     private var customView: View? = null
@@ -68,12 +84,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(16, 48, 16, 16)
         }
 
-        val row = LinearLayout(this).apply {
+        topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
 
         urlInput = EditText(this).apply {
-            hint = "Ссылка, адрес сайта или поиск"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_GO
@@ -82,7 +97,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 true
             }
         }
-        row.addView(
+        topRow.addView(
             urlInput,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
@@ -91,7 +106,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             text = "Открыть"
             setOnClickListener { openUrl() }
         }
-        row.addView(openBtn)
+        topRow.addView(openBtn)
+
+        modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        fun modeButton(label: String, action: () -> Unit) {
+            val b = Button(this)
+            b.text = label
+            b.textSize = 12f
+            b.setOnClickListener { action() }
+            modeRow.addView(
+                b,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        modeButton("Плеер") { showMode(true) }
+        modeButton("Браузер") { showMode(false) }
+        modeButton("Файл") { pickFile() }
+        modeButton("Весь экран") { toggleFull() }
+
+        exo = ExoPlayer.Builder(this).build()
+        exo.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                status.text = "Не удалось воспроизвести видео: " + error.errorCodeName
+            }
+        })
+        playerView = PlayerView(this)
+        playerView.player = exo
 
         web = WebView(this)
         web.settings.javaScriptEnabled = true
@@ -114,6 +157,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
+        subEn = TextView(this).apply {
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.LTGRAY)
+        }
+        subRu = TextView(this).apply {
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        }
+        subsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(150, 0, 0, 0))
+            setPadding(16, 8, 16, 8)
+            visibility = View.GONE
+        }
+        subsBox.addView(subEn)
+        subsBox.addView(subRu)
+
+        holder = FrameLayout(this)
+        holder.addView(
+            playerView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        holder.addView(
+            web,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        val subsParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        )
+        subsParams.bottomMargin = 160
+        holder.addView(subsBox, subsParams)
+
         voiceSpinner = Spinner(this)
         val adapter = ArrayAdapter(
             this,
@@ -133,34 +218,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { openVoiceSettings() }
         }
 
-        subEn = TextView(this).apply {
-            textSize = 14f
-            gravity = Gravity.CENTER
-        }
-        subRu = TextView(this).apply {
-            textSize = 20f
-            gravity = Gravity.CENTER
-        }
         status = TextView(this).apply {
             text = "Подготовка..."
             textSize = 14f
             gravity = Gravity.CENTER
         }
 
-        root.addView(row)
+        bottomPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        bottomPanel.addView(voiceSpinner)
+        bottomPanel.addView(toggleBtn)
+        bottomPanel.addView(voiceSettings)
+        bottomPanel.addView(status)
+
+        root.addView(topRow)
+        root.addView(modeRow)
         root.addView(
-            web,
+            holder,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         )
-        root.addView(voiceSpinner)
-        root.addView(toggleBtn)
-        root.addView(voiceSettings)
-        root.addView(subEn)
-        root.addView(subRu)
-        root.addView(status)
+        root.addView(bottomPanel)
         setContentView(root)
 
-        web.loadUrl("https://www.google.com")
+        showMode(true)
 
         Shared.onText = { en ->
             runOnUiThread { handleEnglish(en) }
@@ -300,15 +381,53 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (!transReady) missing.add("словарь перевода")
         if (!voskReady) missing.add("модель речи")
         status.text = if (missing.isEmpty()) {
-            "Готово. Открой фильм и нажми «Начать перевод»."
+            "Готово. Включи видео и нажми «Начать перевод»."
         } else {
             "Готовлю: " + missing.joinToString(", ") + "..."
         }
     }
 
+    private fun showMode(player: Boolean) {
+        playerMode = player
+        playerView.visibility = if (player) View.VISIBLE else View.GONE
+        web.visibility = if (player) View.GONE else View.VISIBLE
+        if (player) {
+            urlInput.hint = "Прямая ссылка на видео (mp4, m3u8)"
+        } else {
+            exo.pause()
+            urlInput.hint = "Ссылка, адрес сайта или поиск"
+            if (web.url == null) {
+                web.loadUrl("https://www.google.com")
+            }
+        }
+    }
+
+    private fun playVideo(uri: Uri) {
+        exo.setMediaItem(MediaItem.fromUri(uri))
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "video/*"
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, 3)
+    }
+
     private fun openUrl() {
         var u = urlInput.text.toString().trim()
         if (u.isEmpty()) return
+
+        if (playerMode) {
+            if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                u = "https://$u"
+            }
+            playVideo(Uri.parse(u))
+            return
+        }
+
         if (!u.startsWith("http://") && !u.startsWith("https://")) {
             u = if (u.contains(".") && !u.contains(" ")) {
                 "https://$u"
@@ -317,6 +436,27 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         web.loadUrl(u)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun toggleFull() {
+        full = !full
+        val vis = if (full) View.GONE else View.VISIBLE
+        topRow.visibility = vis
+        modeRow.visibility = vis
+        bottomPanel.visibility = vis
+        if (full) {
+            root.setPadding(0, 0, 0, 0)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        } else {
+            root.setPadding(16, 48, 16, 16)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
     }
 
     private fun toggle() {
@@ -335,6 +475,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        @Suppress("DEPRECATION")
         startActivityForResult(mpm.createScreenCaptureIntent(), 2)
     }
 
@@ -371,6 +512,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             } else {
                 status.text = "Доступ к звуку не разрешён"
             }
+        } else if (requestCode == 3) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                showMode(true)
+                playVideo(uri)
+            }
         }
     }
 
@@ -381,11 +528,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (::tts.isInitialized) tts.stop()
         pending = 0
         setMovieVolume(1.0)
+        subsBox.visibility = View.GONE
         updateStatus()
     }
 
     private fun handleEnglish(en: String) {
         subEn.text = en
+        subsBox.visibility = View.VISIBLE
         translator.translate(en)
             .addOnSuccessListener { ru ->
                 subRu.text = ru
@@ -416,6 +565,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun setMovieVolume(v: Double) {
+        if (::exo.isInitialized) {
+            exo.volume = v.toFloat()
+        }
         web.evaluateJavascript(
             "document.querySelectorAll('video').forEach(function(x){x.volume=" + v + ";})",
             null
@@ -442,25 +594,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onBackPressed() {
         if (customView != null) {
             hideCustom()
-        } else if (web.canGoBack()) {
-            web.goBack()
-        } else {
-            super.onBackPressed()
-        }
-    }
-
-    override fun onDestroy() {
-        Shared.onText = null
-        Shared.onError = null
-        stopService(Intent(this, CaptureService::class.java))
-        if (::tts.isInitialized) {
-            tts.stop()
-            tts.shutdown()
-        }
-        if (::translator.isInitialized) {
-            translator.close()
-        }
-        web.destroy()
-        super.onDestroy()
-    }
-}
+        } else if (full) {
+            toggleFull()
+        } else if (!playerMode && web.canGoBack()) {
+            w
