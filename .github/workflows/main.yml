@@ -17,6 +17,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Prepare icon
+        run: |
+          if ls app/src/main/res/file_*.png >/dev/null 2>&1; then
+            mkdir -p app/src/main/res/drawable
+            mv app/src/main/res/file_*.png app/src/main/res/drawable/app_icon.png
+          fi
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
