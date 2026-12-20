@@ -24,6 +24,39 @@ jobs:
             mv app/src/main/res/file_*.png app/src/main/res/drawable/app_icon.png
           fi
 
+      - name: Get speech library and voices
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p app/libs app/src/main/assets/voices /tmp/v
+          curl -sL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases?per_page=15" > /tmp/rel.json
+          AAR=$(jq -r '[.[].assets[].browser_download_url | select(test("sherpa-onnx-[0-9.]+\\.aar$"))] | .[0] // empty' /tmp/rel.json)
+          if [ -z "$AAR" ]; then
+            echo "AAR NOT FOUND. Assets that look relevant:"
+            jq -r '.[].assets[].name' /tmp/rel.json | grep -i -E 'aar|android' | head -n 30
+            exit 1
+          fi
+          echo "AAR: $AAR"
+          curl -fsL -o app/libs/sherpa-onnx.aar "$AAR"
+          for v in irina; do
+            if curl -fsL -o /tmp/v/$v.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-$v-medium.tar.bz2"; then
+              tar xjf /tmp/v/$v.tar.bz2 -C /tmp/v
+              d=/tmp/v/vits-piper-ru_RU-$v-medium
+              if [ ! -d app/src/main/assets/voices/espeak-ng-data ]; then
+                mv $d/espeak-ng-data app/src/main/assets/voices/espeak-ng-data
+              fi
+              mkdir -p app/src/main/assets/voices/$v
+              cp $d/*.onnx $d/tokens.txt app/src/main/assets/voices/$v/ || echo "copy failed: $v"
+              echo "voice ok: $v"
+            else
+              echo "voice skipped: $v"
+            fi
+          done
+          ls -la app/libs
+          ls -la app/src/main/assets/voices
+          du -sh app/src/main/assets
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
