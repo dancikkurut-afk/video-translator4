@@ -16,6 +16,8 @@
 
     <application
         android:label="Video Translator"
+        android:icon="@drawable/app_icon"
+        android:roundIcon="@drawable/app_icon"
         android:allowAudioPlaybackCapture="true"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
