@@ -31,6 +31,7 @@ class NeuralTts(private val ctx: Context) {
 
     var onStart: (() -> Unit)? = null
     var onDone: (() -> Unit)? = null
+    var onFail: ((String) -> Unit)? = null
 
     fun voiceNames(): List<String> {
         return try {
@@ -126,7 +127,9 @@ class NeuralTts(private val ctx: Context) {
                 val gen = generation
                 try {
                     val e = engine
-                    if (e != null) {
+                    if (e == null) {
+                        onFail?.invoke("Голос не загружен")
+                    } else {
                         val audio = e.generate(job.text, 0, job.speed)
                         if (gen == generation) {
                             onStart?.invoke()
@@ -134,6 +137,7 @@ class NeuralTts(private val ctx: Context) {
                         }
                     }
                 } catch (err: Throwable) {
+                    onFail?.invoke("Озвучка Ирины не сработала: " + err.message)
                 }
                 onDone?.invoke()
             }
@@ -153,7 +157,7 @@ class NeuralTts(private val ctx: Context) {
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -167,6 +171,13 @@ class NeuralTts(private val ctx: Context) {
             .setBufferSizeInBytes(maxOf(minBuf, 8192))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
+        if (t.state != AudioTrack.STATE_INITIALIZED) {
+            try {
+                t.release()
+            } catch (e: Exception) {
+            }
+            throw IllegalStateException("не удалось открыть звук")
+        }
         track = t
         t.play()
         var off = 0
