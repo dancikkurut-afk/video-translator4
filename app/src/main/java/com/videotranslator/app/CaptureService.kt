@@ -20,6 +20,7 @@ import org.vosk.Recognizer
 object Shared {
     @Volatile var model: Model? = null
     @Volatile var onText: ((String) -> Unit)? = null
+    @Volatile var onPartial: ((String) -> Unit)? = null
     @Volatile var onError: ((String) -> Unit)? = null
 }
 
@@ -32,6 +33,10 @@ class CaptureService : Service() {
     private var running = false
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun words(s: String): List<String> {
+        return s.split(" ").filter { it.isNotBlank() }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
@@ -87,14 +92,42 @@ class CaptureService : Service() {
             running = true
 
             thread = Thread {
-                val buf = ByteArray(4096)
+                val buf = ByteArray(2048)
+                var sentWords = 0
+                var lastPartial = ""
+                var lastEmit = 0L
                 try {
                     while (running) {
                         val n = rec.read(buf, 0, buf.size)
-                        if (n > 0 && recognizer.acceptWaveForm(buf, n)) {
-                            val text = JSONObject(recognizer.result).optString("text")
-                            if (text.isNotBlank()) {
-                                Shared.onText?.invoke(text)
+                        if (n < 0) {
+                            Shared.onError?.invoke("Ошибка чтения звука: $n")
+                            break
+                        }
+                        if (n == 0) continue
+
+                        if (recognizer.acceptWaveForm(buf, n)) {
+                            val all = words(JSONObject(recognizer.result).optString("text"))
+                            if (all.size > sentWords) {
+                                Shared.onText?.invoke(all.drop(sentWords).joinToString(" "))
+                            }
+                            sentWords = 0
+                            lastPartial = ""
+                        } else {
+                            val all = words(
+                                JSONObject(recognizer.partialResult).optString("partial")
+                            )
+                            if (all.size - sentWords >= 8) {
+                                Shared.onText?.invoke(all.drop(sentWords).joinToString(" "))
+                                sentWords = all.size
+                                lastPartial = ""
+                            } else if (all.size > sentWords) {
+                                val tail = all.drop(sentWords).joinToString(" ")
+                                val now = System.currentTimeMillis()
+                                if (tail != lastPartial && now - lastEmit >= 250L) {
+                                    lastPartial = tail
+                                    lastEmit = now
+                                    Shared.onPartial?.invoke(tail)
+                                }
                             }
                         }
                     }
