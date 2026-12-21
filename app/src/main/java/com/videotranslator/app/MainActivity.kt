@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
 import android.media.AudioAttributes
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -16,8 +17,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -43,6 +46,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
     private lateinit var neural: NeuralTts
     private lateinit var translator: Translator
+    private lateinit var subs: SubsController
 
     private var ttsReady = false
     private var pending = 0
@@ -51,6 +55,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var translating = false
     private var playerMode = true
     private var full = false
+    private var customEnteredFull = false
     private var errorText: String? = null
     private var googleVoices: List<Voice> = emptyList()
     private var neuralNames: List<String> = emptyList()
@@ -79,6 +84,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ui = MainUi(this, exo)
         ui.layout(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
         setContentView(ui.root)
+
+        ui.subEn.visibility = View.GONE
+        ui.subRu.setShadowLayer(6f, 0f, 2f, Color.BLACK)
+        ui.subsBox.setBackgroundColor(0x66000000)
 
         ui.openBtn.root.setOnClickListener { openUrl() }
         ui.urlInput.setOnEditorActionListener { _, _, _ ->
@@ -111,7 +120,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 if (view == null) return
                 customView = view
                 customCallback = callback
-                setContentView(view)
+                if (!full) {
+                    toggleFull()
+                    customEnteredFull = true
+                }
+                val lp = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                ui.holder.addView(view, ui.holder.indexOfChild(ui.subsBox), lp)
             }
 
             override fun onHideCustomView() {
@@ -122,7 +139,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         showMode(true)
 
         Shared.onText = { en ->
-            runOnUiThread { handleEnglish(en) }
+            runOnUiThread {
+                if (::subs.isInitialized) subs.finalText(en)
+            }
+        }
+        Shared.onPartial = { en ->
+            runOnUiThread {
+                if (::subs.isInitialized) subs.partial(en)
+            }
         }
         Shared.onError = { msg ->
             runOnUiThread {
@@ -134,6 +158,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         neural = NeuralTts(this)
         neural.onStart = { runOnUiThread { setMovieVolume(0.3) } }
         neural.onDone = { runOnUiThread { movieSpeechEnded() } }
+        neural.onFail = { msg -> runOnUiThread { say(msg, 2) } }
         neuralNames = neural.voiceNames()
         rebuildVoiceList()
 
@@ -142,6 +167,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             .setTargetLanguage(TranslateLanguage.RUSSIAN)
             .build()
         translator = Translation.getClient(options)
+        subs = SubsController(ui, translator) { ru -> speakRussian(ru) }
         translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener {
                 transReady = true
@@ -287,7 +313,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         tts.setAudioAttributes(
             AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
         )
@@ -489,20 +515,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ui.setTranslating(false)
         if (::tts.isInitialized) tts.stop()
         if (::neural.isInitialized) neural.stop()
+        if (::subs.isInitialized) subs.clear()
         pending = 0
         setMovieVolume(1.0)
-        ui.subsBox.visibility = View.GONE
         updateStatus()
-    }
-
-    private fun handleEnglish(en: String) {
-        ui.subEn.text = en
-        ui.subsBox.visibility = View.VISIBLE
-        translator.translate(en)
-            .addOnSuccessListener { ru ->
-                ui.subRu.text = ru
-                speakRussian(ru)
-            }
     }
 
     private fun applyGoogleVoice(v: Voice?) {
@@ -571,11 +587,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun hideCustom() {
-        if (customView == null) return
+        val v = customView ?: return
         customView = null
+        ui.holder.removeView(v)
         customCallback?.onCustomViewHidden()
         customCallback = null
-        setContentView(ui.root)
+        if (customEnteredFull && full) {
+            toggleFull()
+        }
+        customEnteredFull = false
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -590,29 +610,4 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else if (full) {
             toggleFull()
         } else if (!playerMode && ui.web.canGoBack()) {
-            ui.web.goBack()
-        } else {
-            super.onBackPressed()
-        }
-    }
-
-    override fun onDestroy() {
-        Shared.onText = null
-        Shared.onError = null
-        stopService(Intent(this, CaptureService::class.java))
-        if (::neural.isInitialized) {
-            neural.stop()
-        }
-        if (::tts.isInitialized) {
-            tts.stop()
-            tts.shutdown()
-        }
-        if (::translator.isInitialized) {
-            translator.close()
-        }
-        ui.controls.release()
-        exo.release()
-        ui.web.destroy()
-        super.onDestroy()
-    }
-}
+            u
