@@ -2,10 +2,11 @@ package com.videotranslator.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
-import android.graphics.Color
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -14,33 +15,19 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
-import android.text.InputType
-import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
 import android.webkit.WebChromeClient
-import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.*
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
-import org.vosk.Model
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
-import java.util.zip.ZipInputStream
 
 private class VoiceItem(
     val label: String,
@@ -51,27 +38,11 @@ private class VoiceItem(
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
-    private val modelUrl = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
-
-    private lateinit var root: LinearLayout
-    private lateinit var topRow: LinearLayout
-    private lateinit var modeRow: LinearLayout
-    private lateinit var bottomPanel: LinearLayout
-    private lateinit var holder: FrameLayout
-    private lateinit var subsBox: LinearLayout
+    private lateinit var ui: MainUi
+    private lateinit var exo: ExoPlayer
     private lateinit var tts: TextToSpeech
     private lateinit var neural: NeuralTts
     private lateinit var translator: Translator
-    private lateinit var exo: ExoPlayer
-    private lateinit var playerView: PlayerView
-    private lateinit var urlInput: EditText
-    private lateinit var web: WebView
-    private lateinit var voiceSpinner: Spinner
-    private lateinit var pitchSpinner: Spinner
-    private lateinit var toggleBtn: Button
-    private lateinit var subEn: TextView
-    private lateinit var subRu: TextView
-    private lateinit var status: TextView
 
     private var ttsReady = false
     private var pending = 0
@@ -86,76 +57,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var neuralReady = false
     private var preparingNeural = false
     private var voiceItems: List<VoiceItem> = emptyList()
+    private var voiceIndex = 0
+    private var pitchIndex = 0
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
 
-    private fun makeAdapter(items: List<String>): ArrayAdapter<String> {
-        val a = ArrayAdapter(this, android.R.layout.simple_spinner_item, items)
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        return a
-    }
+    private val pitchNames = listOf("обычный", "выше", "ниже")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(16, 48, 16, 16)
-        }
-
-        topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
-        urlInput = EditText(this).apply {
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO
-            setOnEditorActionListener { _, _, _ ->
-                openUrl()
-                true
-            }
-        }
-        topRow.addView(
-            urlInput,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-
-        val openBtn = Button(this).apply {
-            text = "Открыть"
-            setOnClickListener { openUrl() }
-        }
-        topRow.addView(openBtn)
-
-        modeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
-        fun modeButton(label: String, action: () -> Unit) {
-            val b = Button(this)
-            b.text = label
-            b.textSize = 12f
-            b.setOnClickListener { action() }
-            modeRow.addView(
-                b,
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            )
-        }
-        modeButton("Плеер") { showMode(true) }
-        modeButton("Браузер") { showMode(false) }
-        modeButton("Файл") { pickFile() }
-        modeButton("Весь экран") { toggleFull() }
+        window.statusBarColor = Pal.BG
+        window.navigationBarColor = Pal.BG
 
         exo = ExoPlayer.Builder(this).build()
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                status.text = "Не удалось воспроизвести видео: " + error.errorCodeName
+                say("Не удалось воспроизвести видео: " + error.errorCodeName, 2)
             }
         })
-        playerView = PlayerView(this)
-        playerView.player = exo
 
-        web = WebView(this)
+        ui = MainUi(this, exo)
+        ui.layout(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        setContentView(ui.root)
+
+        ui.openBtn.root.setOnClickListener { openUrl() }
+        ui.urlInput.setOnEditorActionListener { _, _, _ ->
+            openUrl()
+            true
+        }
+        ui.modePlayer.box.setOnClickListener { showMode(true) }
+        ui.modeBrowser.box.setOnClickListener { showMode(false) }
+        ui.modeFile.box.setOnClickListener { pickFile() }
+        ui.modeFull.box.setOnClickListener { toggleFull() }
+        ui.toggleBtn.root.setOnClickListener { toggle() }
+        ui.settingsBtn.root.setOnClickListener { openVoiceSettings() }
+        ui.previewBtn.root.setOnClickListener { previewVoice() }
+        ui.voiceCard.setOnClickListener { pickVoiceDialog() }
+        ui.pitchChip.setOnClickListener {
+            pitchIndex = (pitchIndex + 1) % 3
+            refreshPitch()
+        }
+
+        val web = ui.web
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
@@ -175,126 +118,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 hideCustom()
             }
         }
-
-        subEn = TextView(this).apply {
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(Color.LTGRAY)
-        }
-        subRu = TextView(this).apply {
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-        }
-        subsBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(150, 0, 0, 0))
-            setPadding(16, 8, 16, 8)
-            visibility = View.GONE
-        }
-        subsBox.addView(subEn)
-        subsBox.addView(subRu)
-
-        holder = FrameLayout(this)
-        holder.addView(
-            playerView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        holder.addView(
-            web,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        val subsParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM
-        )
-        subsParams.bottomMargin = 160
-        holder.addView(subsBox, subsParams)
-
-        voiceSpinner = Spinner(this)
-        voiceSpinner.adapter = makeAdapter(listOf("Загружаю голоса..."))
-        voiceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(
-                parent: AdapterView<*>?,
-                view: View?,
-                position: Int,
-                id: Long
-            ) {
-                val item = voiceItems.getOrNull(position) ?: return
-                getSharedPreferences("prefs", MODE_PRIVATE)
-                    .edit()
-                    .putString("voice2", keyOf(item))
-                    .apply()
-                val n = item.neuralName
-                if (n != null) {
-                    prepareNeural(n)
-                } else {
-                    updateStatus()
-                }
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-
-        pitchSpinner = Spinner(this)
-        pitchSpinner.adapter = makeAdapter(
-            listOf("Тембр Google: обычный", "Тембр Google: выше", "Тембр Google: ниже")
-        )
-
-        val previewBtn = Button(this).apply {
-            text = "Проба голоса"
-            setOnClickListener { previewVoice() }
-        }
-
-        val voiceRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        voiceRow.addView(
-            pitchSpinner,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        voiceRow.addView(previewBtn)
-
-        toggleBtn = Button(this).apply {
-            text = "Начать перевод"
-            setOnClickListener { toggle() }
-        }
-
-        val voiceSettings = Button(this).apply {
-            text = "Настройки голоса Google"
-            setOnClickListener { openVoiceSettings() }
-        }
-
-        status = TextView(this).apply {
-            text = "Подготовка..."
-            textSize = 14f
-            gravity = Gravity.CENTER
-        }
-
-        bottomPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        bottomPanel.addView(voiceSpinner)
-        bottomPanel.addView(voiceRow)
-        bottomPanel.addView(toggleBtn)
-        bottomPanel.addView(voiceSettings)
-        bottomPanel.addView(status)
-
-        root.addView(topRow)
-        root.addView(modeRow)
-        root.addView(
-            holder,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        )
-        root.addView(bottomPanel)
-        setContentView(root)
 
         showMode(true)
 
@@ -333,8 +156,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         prepareVosk()
     }
 
+    private fun say(text: String, kind: Int = 0) {
+        ui.setStatus(text, kind)
+    }
+
     private fun keyOf(item: VoiceItem): String {
         return (item.neuralName ?: "g") + "|" + item.label
+    }
+
+    private fun refreshPitch() {
+        ui.pitchChip.text = "Тембр Google: " + pitchNames[pitchIndex]
+    }
+
+    private fun refreshVoiceCard() {
+        ui.voiceName.text = voiceItems.getOrNull(voiceIndex)?.label ?: "Загружаю голоса..."
     }
 
     private fun rebuildVoiceList() {
@@ -352,12 +187,44 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             items.add(VoiceItem("Голос по умолчанию", null, 1.0f, null))
         }
         voiceItems = items
-        voiceSpinner.adapter = makeAdapter(items.map { it.label })
         val saved = getSharedPreferences("prefs", MODE_PRIVATE).getString("voice2", null)
         val idx = items.indexOfFirst { keyOf(it) == saved }
-        if (idx >= 0) {
-            voiceSpinner.setSelection(idx)
+        voiceIndex = if (idx >= 0) idx else 0
+        refreshVoiceCard()
+        val n = items[voiceIndex].neuralName
+        if (n != null) {
+            prepareNeural(n)
+        } else {
+            updateStatus()
         }
+    }
+
+    private fun selectVoice(i: Int) {
+        val item = voiceItems.getOrNull(i) ?: return
+        voiceIndex = i
+        getSharedPreferences("prefs", MODE_PRIVATE)
+            .edit()
+            .putString("voice2", keyOf(item))
+            .apply()
+        refreshVoiceCard()
+        val n = item.neuralName
+        if (n != null) {
+            prepareNeural(n)
+        } else {
+            updateStatus()
+        }
+    }
+
+    private fun pickVoiceDialog() {
+        val names = voiceItems.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Выбор голоса")
+            .setSingleChoiceItems(names, voiceIndex) { d, which ->
+                selectVoice(which)
+                d.dismiss()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun prepareNeural(name: String) {
@@ -370,25 +237,29 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         preparingNeural = true
         neuralReady = false
         val e0 = errorText
-        if (e0 != null && e0.startsWith("Не загрузился")) errorText = null
-        status.text = "Готовлю голос (в первый раз дольше)..."
+        if (e0 != null && e0.startsWith("Не загрузился")) {
+            errorText = null
+        }
+        say("Готовлю голос (в первый раз дольше)...")
         Thread {
             val err = neural.prepare(name)
             neuralReady = err == null
-            if (err != null) errorText = err
+            if (err != null) {
+                errorText = err
+            }
             preparingNeural = false
             runOnUiThread {
                 updateStatus()
-                val sel = voiceItems.getOrNull(voiceSpinner.selectedItemPosition)
-                val n = sel?.neuralName
-                if (n != null && n != name) prepareNeural(n)
+                val n = voiceItems.getOrNull(voiceIndex)?.neuralName
+                if (n != null && n != name) {
+                    prepareNeural(n)
+                }
             }
         }.start()
     }
 
     private fun voiceReady(): Boolean {
-        val item = voiceItems.getOrNull(voiceSpinner.selectedItemPosition)
-        val n = item?.neuralName
+        val n = voiceItems.getOrNull(voiceIndex)?.neuralName
         if (n != null) {
             return neuralReady && neural.loadedVoice == n
         }
@@ -397,7 +268,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onInit(code: Int) {
         if (code != TextToSpeech.SUCCESS) {
-            if (neuralNames.isEmpty()) errorText = "Ошибка запуска озвучки"
+            if (neuralNames.isEmpty()) {
+                errorText = "Ошибка запуска озвучки"
+            }
             updateStatus()
             return
         }
@@ -405,7 +278,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val r = tts.setLanguage(Locale("ru", "RU"))
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
             if (neuralNames.isEmpty()) {
-                errorText = "Нет русского голоса. Нажми «Настройки голоса» и скачай русский."
+                errorText = "Русский голос пока не установлен. " +
+                    "Перейдите в настройки голоса, чтобы скачать его."
             }
             updateStatus()
             return
@@ -448,48 +322,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun prepareVosk() {
         Thread {
-            try {
-                val dir = File(filesDir, "vosk")
-                val marker = File(dir, "ok")
-                if (!marker.exists()) {
-                    runOnUiThread { status.text = "Скачиваю модель речи (около 40 МБ)..." }
-                    dir.deleteRecursively()
-                    dir.mkdirs()
-
-                    val zip = File(cacheDir, "model.zip")
-                    val conn = URL(modelUrl).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 20000
-                    conn.readTimeout = 60000
-                    conn.inputStream.use { inp ->
-                        FileOutputStream(zip).use { out -> inp.copyTo(out) }
-                    }
-
-                    ZipInputStream(FileInputStream(zip)).use { zis ->
-                        var entry = zis.nextEntry
-                        while (entry != null) {
-                            val f = File(dir, entry.name)
-                            if (!f.canonicalPath.startsWith(dir.canonicalPath)) {
-                                throw SecurityException("Плохой архив")
-                            }
-                            if (entry.isDirectory) {
-                                f.mkdirs()
-                            } else {
-                                f.parentFile?.mkdirs()
-                                FileOutputStream(f).use { out -> zis.copyTo(out) }
-                            }
-                            entry = zis.nextEntry
-                        }
-                    }
-                    zip.delete()
-                    marker.writeText("1")
-                }
-
-                val modelDir = dir.listFiles()?.firstOrNull { it.isDirectory }
-                    ?: throw IllegalStateException("Модель не найдена")
-                Shared.model = Model(modelDir.absolutePath)
+            val err = VoskLoader.load(this) { msg ->
+                runOnUiThread { say(msg) }
+            }
+            if (err == null) {
                 voskReady = true
-            } catch (e: Exception) {
-                errorText = "Не скачалась модель речи: " + e.message
+            } else {
+                errorText = err
             }
             runOnUiThread { updateStatus() }
         }.start()
@@ -499,31 +338,33 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (translating) return
         val err = errorText
         if (err != null) {
-            status.text = err
+            say(err, 2)
             return
         }
         val missing = ArrayList<String>()
         if (!voiceReady()) missing.add("русский голос")
         if (!transReady) missing.add("словарь перевода")
         if (!voskReady) missing.add("модель речи")
-        status.text = if (missing.isEmpty()) {
-            "Готово. Включи видео и нажми «Начать перевод»."
+        if (missing.isEmpty()) {
+            say("Готово. Включи видео и нажми «Начать перевод».", 1)
         } else {
-            "Готовлю: " + missing.joinToString(", ") + "..."
+            say("Готовлю: " + missing.joinToString(", ") + "...")
         }
     }
 
     private fun showMode(player: Boolean) {
         playerMode = player
-        playerView.visibility = if (player) View.VISIBLE else View.GONE
-        web.visibility = if (player) View.GONE else View.VISIBLE
+        ui.playerView.visibility = if (player) View.VISIBLE else View.GONE
+        ui.web.visibility = if (player) View.GONE else View.VISIBLE
+        ui.controls.view.visibility = if (player) View.VISIBLE else View.GONE
+        ui.setActiveMode(player)
         if (player) {
-            urlInput.hint = "Прямая ссылка на видео (mp4, m3u8)"
+            ui.urlInput.hint = "Прямая ссылка на видео (mp4, m3u8)"
         } else {
             exo.pause()
-            urlInput.hint = "Ссылка, адрес сайта или поиск"
-            if (web.url == null) {
-                web.loadUrl("https://www.google.com")
+            ui.urlInput.hint = "Ссылка, адрес сайта или поиск"
+            if (ui.web.url == null) {
+                ui.web.loadUrl("https://www.google.com")
             }
         }
     }
@@ -543,7 +384,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun openUrl() {
-        var u = urlInput.text.toString().trim()
+        var u = ui.urlInput.text.toString().trim()
         if (u.isEmpty()) return
 
         if (playerMode) {
@@ -561,27 +402,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 "https://www.google.com/search?q=" + Uri.encode(u)
             }
         }
-        web.loadUrl(u)
+        ui.web.loadUrl(u)
     }
 
     @Suppress("DEPRECATION")
     private fun toggleFull() {
         full = !full
-        val vis = if (full) View.GONE else View.VISIBLE
-        topRow.visibility = vis
-        modeRow.visibility = vis
-        bottomPanel.visibility = vis
+        ui.setFull(full)
         if (full) {
-            root.setPadding(0, 0, 0, 0)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             window.decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_FULLSCREEN or
                     View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         } else {
-            root.setPadding(16, 48, 16, 16)
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                 window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 
@@ -617,7 +453,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             ) {
                 toggle()
             } else {
-                status.text = "Без разрешения на звук перевод не работает"
+                say("Без разрешения на звук перевод не работает", 2)
             }
         }
     }
@@ -633,10 +469,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     .putExtra("data", data)
                 startForegroundService(i)
                 translating = true
-                toggleBtn.text = "Остановить перевод"
-                status.text = "Слушаю звук и перевожу..."
+                ui.setTranslating(true)
+                say("Слушаю звук и перевожу...", 1)
             } else {
-                status.text = "Доступ к звуку не разрешён"
+                say("Доступ к звуку не разрешён", 2)
             }
         } else if (requestCode == 3) {
             val uri = data?.data
@@ -650,21 +486,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun stopTranslating() {
         stopService(Intent(this, CaptureService::class.java))
         translating = false
-        toggleBtn.text = "Начать перевод"
+        ui.setTranslating(false)
         if (::tts.isInitialized) tts.stop()
         if (::neural.isInitialized) neural.stop()
         pending = 0
         setMovieVolume(1.0)
-        subsBox.visibility = View.GONE
+        ui.subsBox.visibility = View.GONE
         updateStatus()
     }
 
     private fun handleEnglish(en: String) {
-        subEn.text = en
-        subsBox.visibility = View.VISIBLE
+        ui.subEn.text = en
+        ui.subsBox.visibility = View.VISIBLE
         translator.translate(en)
             .addOnSuccessListener { ru ->
-                subRu.text = ru
+                ui.subRu.text = ru
                 speakRussian(ru)
             }
     }
@@ -675,7 +511,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else if (googleVoices.isNotEmpty()) {
             tts.setVoice(googleVoices.first())
         }
-        val pitch = when (pitchSpinner.selectedItemPosition) {
+        val pitch = when (pitchIndex) {
             1 -> 1.2f
             2 -> 0.8f
             else -> 1.0f
@@ -685,7 +521,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakRussian(text: String) {
-        val item = voiceItems.getOrNull(voiceSpinner.selectedItemPosition)
+        val item = voiceItems.getOrNull(voiceIndex)
         val n = item?.neuralName
         val speed = item?.speed ?: 1.0f
         pending++
@@ -702,7 +538,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun previewVoice() {
         if (!voiceReady()) {
-            status.text = "Голос ещё не готов"
+            say("Голос ещё не готов")
             return
         }
         speakRussian("Привет! Так звучит этот голос.")
@@ -720,7 +556,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (::exo.isInitialized) {
             exo.volume = v.toFloat()
         }
-        web.evaluateJavascript(
+        ui.web.evaluateJavascript(
             "document.querySelectorAll('video').forEach(function(x){x.volume=" + v + ";})",
             null
         )
@@ -739,7 +575,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         customView = null
         customCallback?.onCustomViewHidden()
         customCallback = null
-        setContentView(root)
+        setContentView(ui.root)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ui.layout(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
 
     @Suppress("DEPRECATION")
@@ -748,8 +589,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             hideCustom()
         } else if (full) {
             toggleFull()
-        } else if (!playerMode && web.canGoBack()) {
-            web.goBack()
+        } else if (!playerMode && ui.web.canGoBack()) {
+            ui.web.goBack()
         } else {
             super.onBackPressed()
         }
@@ -769,10 +610,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (::translator.isInitialized) {
             translator.close()
         }
-        if (::exo.isInitialized) {
-            exo.release()
-        }
-        web.destroy()
+        ui.controls.release()
+        exo.release()
+        ui.web.destroy()
         super.onDestroy()
     }
 }
