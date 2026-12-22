@@ -610,4 +610,173 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else if (full) {
             toggleFull()
         } else if (!playerMode && ui.web.canGoBack()) {
-            u
+                override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1) {
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            ) {
+                toggle()
+            } else {
+                say("Без разрешения на звук перевод не работает", 2)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 2) {
+            if (resultCode == RESULT_OK && data != null) {
+                errorText = null
+                val i = Intent(this, CaptureService::class.java)
+                    .putExtra("resultCode", resultCode)
+                    .putExtra("data", data)
+                startForegroundService(i)
+                translating = true
+                ui.setTranslating(true)
+                say("Слушаю звук и перевожу...", 1)
+            } else {
+                say("Доступ к звуку не разрешён", 2)
+            }
+        } else if (requestCode == 3) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                showMode(true)
+                playVideo(uri)
+            }
+        }
+    }
+
+    private fun stopTranslating() {
+        stopService(Intent(this, CaptureService::class.java))
+        translating = false
+        ui.setTranslating(false)
+        if (::tts.isInitialized) tts.stop()
+        if (::neural.isInitialized) neural.stop()
+        if (::subs.isInitialized) subs.clear()
+        pending = 0
+        setMovieVolume(1.0)
+        updateStatus()
+    }
+
+    private fun applyGoogleVoice(v: Voice?) {
+        if (v != null) {
+            tts.setVoice(v)
+        } else if (googleVoices.isNotEmpty()) {
+            tts.setVoice(googleVoices.first())
+        }
+        val pitch = when (pitchIndex) {
+            1 -> 1.2f
+            2 -> 0.8f
+            else -> 1.0f
+        }
+        tts.setPitch(pitch)
+        tts.setSpeechRate(1.05f)
+    }
+
+    private fun speakRussian(text: String) {
+        val item = voiceItems.getOrNull(voiceIndex)
+        val n = item?.neuralName
+        val speed = item?.speed ?: 1.0f
+        pending++
+        if (n != null) {
+            neural.speak(text, speed)
+            return
+        }
+        applyGoogleVoice(item?.voice)
+        val code = tts.speak(text, TextToSpeech.QUEUE_ADD, null, "tr" + System.nanoTime())
+        if (code != TextToSpeech.SUCCESS) {
+            movieSpeechEnded()
+        }
+    }
+
+    private fun previewVoice() {
+        if (!voiceReady()) {
+            say("Голос ещё не готов")
+            return
+        }
+        speakRussian("Привет! Так звучит этот голос.")
+    }
+
+    private fun movieSpeechEnded() {
+        pending--
+        if (pending <= 0) {
+            pending = 0
+            setMovieVolume(1.0)
+        }
+    }
+
+    private fun setMovieVolume(v: Double) {
+        if (::exo.isInitialized) {
+            exo.volume = v.toFloat()
+        }
+        ui.web.evaluateJavascript(
+            "document.querySelectorAll('video').forEach(function(x){x.volume=" + v + ";})",
+            null
+        )
+    }
+
+    private fun openVoiceSettings() {
+        try {
+            startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+        } catch (e: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun hideCustom() {
+        val v = customView ?: return
+        customView = null
+        ui.holder.removeView(v)
+        customCallback?.onCustomViewHidden()
+        customCallback = null
+        if (customEnteredFull && full) {
+            toggleFull()
+        }
+        customEnteredFull = false
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ui.layout(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (customView != null) {
+            hideCustom()
+        } else if (full) {
+            toggleFull()
+        } else if (!playerMode && ui.web.canGoBack()) {
+            ui.web.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        Shared.onText = null
+        Shared.onPartial = null
+        Shared.onError = null
+        stopService(Intent(this, CaptureService::class.java))
+        if (::neural.isInitialized) {
+            neural.stop()
+        }
+        if (::tts.isInitialized) {
+            tts.stop()
+            tts.shutdown()
+        }
+        if (::translator.isInitialized) {
+            translator.close()
+        }
+        ui.controls.release()
+        exo.release()
+        ui.web.destroy()
+        super.onDestroy()
+    }
+        }
