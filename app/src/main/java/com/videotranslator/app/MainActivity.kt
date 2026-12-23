@@ -603,43 +603,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ui.layout(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
 
-    Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (customView != null) {
-            hideCustom()
-        } else if (full) {
-            toggleFull()
-         @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (customView != null) {
             hideCustom()
         } else if (full) {
             toggleFull()
         } else if (!playerMode && ui.web.canGoBack()) {
-            ui.web.goBack()
-        } else {
-            super.onBackPressed()
-        }
-    }
-
-    override fun onDestroy() {
-        Shared.onText = null
-        Shared.onPartial = null
-        Shared.onError = null
-        stopService(Intent(this, CaptureService::class.java))
-        if (::neural.isInitialized) {
-            neural.stop()
-        }
-        if (::tts.isInitialized) {
-            tts.stop()
-            tts.shutdown()
-        }
-        if (::translator.isInitialized) {
-            translator.close()
-        }
-        ui.controls.release()
-        exo.release()
-        ui.web.destroy()
-        super.onDestroy()
-    }
-        }   
+            u
