@@ -603,7 +603,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ui.layout(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
 
-    @Suppress("DEPRECATION")
+    Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (customView != null) {
             hideCustom()
