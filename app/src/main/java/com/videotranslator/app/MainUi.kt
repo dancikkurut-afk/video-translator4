@@ -188,14 +188,6 @@ class MainUi(private val a: Activity, val exo: ExoPlayer) {
         pitchChip.isClickable = true
         ui.press(pitchChip)
 
-        val voiceRow = LinearLayout(a)
-        voiceRow.orientation = LinearLayout.HORIZONTAL
-        voiceRow.gravity = Gravity.CENTER_VERTICAL
-        val pc = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        pc.setMargins(0, 0, dp(8), 0)
-        voiceRow.addView(pitchChip, pc)
-        voiceRow.addView(previewBtn.root)
-
         infoCard.orientation = LinearLayout.HORIZONTAL
         infoCard.gravity = Gravity.CENTER_VERTICAL
         infoCard.background = ui.bg(Pal.SURF, 14, Pal.DIV, 1)
@@ -208,12 +200,7 @@ class MainUi(private val a: Activity, val exo: ExoPlayer) {
         statusLine.gravity = Gravity.CENTER
 
         panel.orientation = LinearLayout.VERTICAL
-        panel.addView(voiceCard, lpTop(0))
-        panel.addView(voiceRow, lpTop(8))
         panel.addView(toggleBtn.root, lpTop(12))
-        panel.addView(settingsBtn.root, lpTop(8))
-        panel.addView(infoCard, lpTop(10))
-        panel.addView(statusLine, lpTop(10))
 
         side.isVerticalScrollBarEnabled = false
         sideBox.orientation = LinearLayout.VERTICAL
