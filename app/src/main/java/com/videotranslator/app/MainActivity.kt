@@ -2,20 +2,15 @@ package com.videotranslator.app
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
-import android.media.AudioAttributes
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -30,26 +25,14 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
-import java.util.Locale
 
-private class VoiceItem(
-    val label: String,
-    val neuralName: String?,
-    val speed: Float,
-    val voice: Voice?
-)
-
-class MainActivity : Activity(), TextToSpeech.OnInitListener {
+class MainActivity : Activity() {
 
     private lateinit var ui: MainUi
     private lateinit var exo: ExoPlayer
-    private lateinit var tts: TextToSpeech
-    private lateinit var neural: NeuralTts
     private lateinit var translator: Translator
     private lateinit var subs: SubsController
 
-    private var ttsReady = false
-    private var pending = 0
     private var transReady = false
     private var voskReady = false
     private var translating = false
@@ -57,17 +40,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var full = false
     private var customEnteredFull = false
     private var errorText: String? = null
-    private var googleVoices: List<Voice> = emptyList()
-    private var neuralNames: List<String> = emptyList()
-    private var neuralReady = false
-    private var preparingNeural = false
-    private var voiceItems: List<VoiceItem> = emptyList()
-    private var voiceIndex = 0
-    private var pitchIndex = 0
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
-
-    private val pitchNames = listOf("обычный", "выше", "ниже")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,7 +61,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         ui.subEn.visibility = View.GONE
         ui.subRu.setShadowLayer(6f, 0f, 2f, Color.BLACK)
-        ui.subsBox.setBackgroundColor(0x66000000)
+        ui.subsBox.setBackgroundColor(0x00000000)
 
         ui.openBtn.root.setOnClickListener { openUrl() }
         ui.urlInput.setOnEditorActionListener { _, _, _ ->
@@ -100,12 +74,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         ui.modeFull.box.setOnClickListener { toggleFull() }
         ui.toggleBtn.root.setOnClickListener { toggle() }
         ui.settingsBtn.root.setOnClickListener { openVoiceSettings() }
-        ui.previewBtn.root.setOnClickListener { previewVoice() }
-        ui.voiceCard.setOnClickListener { pickVoiceDialog() }
-        ui.pitchChip.setOnClickListener {
-            pitchIndex = (pitchIndex + 1) % 3
-            refreshPitch()
-        }
+        ui.previewBtn.root.setOnClickListener { say("Озвучка отключена, включены только субтитры") }
 
         val web = ui.web
         web.settings.javaScriptEnabled = true
@@ -155,19 +124,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
 
-        neural = NeuralTts(this)
-        neural.onStart = { runOnUiThread { setMovieVolume(0.3) } }
-        neural.onDone = { runOnUiThread { movieSpeechEnded() } }
-        neural.onFail = { msg -> runOnUiThread { say(msg, 2) } }
-        neuralNames = neural.voiceNames()
-        rebuildVoiceList()
-
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(TranslateLanguage.ENGLISH)
             .setTargetLanguage(TranslateLanguage.RUSSIAN)
             .build()
         translator = Translation.getClient(options)
-        subs = SubsController(ui, translator) { ru -> speakRussian(ru) }
+        subs = SubsController(ui, translator) { _ -> }
         translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener {
                 transReady = true
@@ -178,170 +140,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 updateStatus()
             }
 
-        tts = TextToSpeech(this, this)
         prepareVosk()
+        updateStatus()
     }
 
     private fun say(text: String, kind: Int = 0) {
         ui.setStatus(text, kind)
-    }
-
-    private fun keyOf(item: VoiceItem): String {
-        return (item.neuralName ?: "g") + "|" + item.label
-    }
-
-    private fun refreshPitch() {
-        ui.pitchChip.text = "Тембр Google: " + pitchNames[pitchIndex]
-    }
-
-    private fun refreshVoiceCard() {
-        ui.voiceName.text = voiceItems.getOrNull(voiceIndex)?.label ?: "Загружаю голоса..."
-    }
-
-    private fun rebuildVoiceList() {
-        val items = ArrayList<VoiceItem>()
-        for (n in neuralNames) {
-            val base = neural.label(n)
-            items.add(VoiceItem(base + ": обычная", n, 1.0f, null))
-            items.add(VoiceItem(base + ": спокойная", n, 0.9f, null))
-            items.add(VoiceItem(base + ": бодрая", n, 1.12f, null))
-        }
-        googleVoices.forEachIndexed { i, v ->
-            items.add(VoiceItem("Google " + (i + 1) + ": " + v.name, null, 1.0f, v))
-        }
-        if (items.isEmpty()) {
-            items.add(VoiceItem("Голос по умолчанию", null, 1.0f, null))
-        }
-        voiceItems = items
-        val saved = getSharedPreferences("prefs", MODE_PRIVATE).getString("voice2", null)
-        val idx = items.indexOfFirst { keyOf(it) == saved }
-        voiceIndex = if (idx >= 0) idx else 0
-        refreshVoiceCard()
-        val n = items[voiceIndex].neuralName
-        if (n != null) {
-            prepareNeural(n)
-        } else {
-            updateStatus()
-        }
-    }
-
-    private fun selectVoice(i: Int) {
-        val item = voiceItems.getOrNull(i) ?: return
-        voiceIndex = i
-        getSharedPreferences("prefs", MODE_PRIVATE)
-            .edit()
-            .putString("voice2", keyOf(item))
-            .apply()
-        refreshVoiceCard()
-        val n = item.neuralName
-        if (n != null) {
-            prepareNeural(n)
-        } else {
-            updateStatus()
-        }
-    }
-
-    private fun pickVoiceDialog() {
-        val names = voiceItems.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Выбор голоса")
-            .setSingleChoiceItems(names, voiceIndex) { d, which ->
-                selectVoice(which)
-                d.dismiss()
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun prepareNeural(name: String) {
-        if (neural.loadedVoice == name) {
-            neuralReady = true
-            updateStatus()
-            return
-        }
-        if (preparingNeural) return
-        preparingNeural = true
-        neuralReady = false
-        val e0 = errorText
-        if (e0 != null && e0.startsWith("Не загрузился")) {
-            errorText = null
-        }
-        say("Готовлю голос (в первый раз дольше)...")
-        Thread {
-            val err = neural.prepare(name)
-            neuralReady = err == null
-            if (err != null) {
-                errorText = err
-            }
-            preparingNeural = false
-            runOnUiThread {
-                updateStatus()
-                val n = voiceItems.getOrNull(voiceIndex)?.neuralName
-                if (n != null && n != name) {
-                    prepareNeural(n)
-                }
-            }
-        }.start()
-    }
-
-    private fun voiceReady(): Boolean {
-        val n = voiceItems.getOrNull(voiceIndex)?.neuralName
-        if (n != null) {
-            return neuralReady && neural.loadedVoice == n
-        }
-        return ttsReady
-    }     override fun onInit(code: Int) {
-        if (code != TextToSpeech.SUCCESS) {
-            if (neuralNames.isEmpty()) {
-                errorText = "Ошибка запуска озвучки"
-            }
-            updateStatus()
-            return
-        }
-
-        val r = tts.setLanguage(Locale("ru", "RU"))
-        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-            if (neuralNames.isEmpty()) {
-                errorText = "Русский голос пока не установлен. " +
-                    "Перейдите в настройки голоса, чтобы скачать его."
-            }
-            updateStatus()
-            return
-        }
-
-        tts.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-        )
-
-        googleVoices = try {
-            (tts.voices ?: emptySet<Voice>())
-                .filter { it.locale.language == "ru" }
-                .sortedBy { it.name }
-        } catch (e: Exception) {
-            emptyList()
-        }
-
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {
-                runOnUiThread { setMovieVolume(0.3) }
-            }
-
-            override fun onDone(id: String?) {
-                runOnUiThread { movieSpeechEnded() }
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) {
-                runOnUiThread { movieSpeechEnded() }
-            }
-        })
-
-        ttsReady = true
-        rebuildVoiceList()
-        updateStatus()
     }
 
     private fun prepareVosk() {
@@ -366,7 +170,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return
         }
         val missing = ArrayList<String>()
-        if (!voiceReady()) missing.add("русский голос")
         if (!transReady) missing.add("словарь перевода")
         if (!voskReady) missing.add("модель речи")
         if (missing.isEmpty()) {
@@ -443,14 +246,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
-    }
-
-    private fun toggle() {
+    }    private fun toggle() {
         if (translating) {
             stopTranslating()
             return
         }
-        if (!voiceReady() || !transReady || !voskReady) {
+        if (!transReady || !voskReady) {
             updateStatus()
             return
         }
@@ -511,67 +312,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         stopService(Intent(this, CaptureService::class.java))
         translating = false
         ui.setTranslating(false)
-        if (::tts.isInitialized) tts.stop()
-        if (::neural.isInitialized) neural.stop()
         if (::subs.isInitialized) subs.clear()
-        pending = 0
-        setMovieVolume(1.0)
+        setMovieVolume()
         updateStatus()
     }
 
-    private fun applyGoogleVoice(v: Voice?) {
-        if (v != null) {
-            tts.setVoice(v)
-        } else if (googleVoices.isNotEmpty()) {
-            tts.setVoice(googleVoices.first())
-        }
-        val pitch = when (pitchIndex) {
-            1 -> 1.2f
-            2 -> 0.8f
-            else -> 1.0f
-        }
-        tts.setPitch(pitch)
-        tts.setSpeechRate(1.05f)
-    }
-
-    private fun speakRussian(text: String) {
-        val item = voiceItems.getOrNull(voiceIndex)
-        val n = item?.neuralName
-        val speed = item?.speed ?: 1.0f
-        pending++
-        if (n != null) {
-            neural.speak(text, speed)
-            return
-        }
-        applyGoogleVoice(item?.voice)
-        val code = tts.speak(text, TextToSpeech.QUEUE_ADD, null, "tr" + System.nanoTime())
-        if (code != TextToSpeech.SUCCESS) {
-            movieSpeechEnded()
-        }
-    }
-
-    private fun previewVoice() {
-        if (!voiceReady()) {
-            say("Голос ещё не готов")
-            return
-        }
-        speakRussian("Привет! Так звучит этот голос.")
-    }
-
-    private fun movieSpeechEnded() {
-        pending--
-        if (pending <= 0) {
-            pending = 0
-            setMovieVolume(1.0)
-        }
-    }
-
-    private fun setMovieVolume(v: Double) {
+    private fun setMovieVolume() {
         if (::exo.isInitialized) {
-            exo.volume = v.toFloat()
+            exo.volume = 1f
         }
         ui.web.evaluateJavascript(
-            "document.querySelectorAll('video').forEach(function(x){x.volume=" + v + ";})",
+            "document.querySelectorAll('video').forEach(function(x){x.volume=1;})",
             null
         )
     }
@@ -619,13 +370,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         Shared.onPartial = null
         Shared.onError = null
         stopService(Intent(this, CaptureService::class.java))
-        if (::neural.isInitialized) {
-            neural.stop()
-        }
-        if (::tts.isInitialized) {
-            tts.stop()
-            tts.shutdown()
-        }
         if (::translator.isInitialized) {
             translator.close()
         }
