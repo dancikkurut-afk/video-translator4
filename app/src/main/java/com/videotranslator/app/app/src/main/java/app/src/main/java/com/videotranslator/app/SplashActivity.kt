@@ -36,7 +36,7 @@ class TitleView(ctx: Context, private val dp: Float) : View(ctx) {
     )
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var progress = 0f
-    private var size = 40f
+    private var size = 30f
     private var xA = 0f
     private var xB = 0f
     private var baseAy = 0f
@@ -47,7 +47,6 @@ class TitleView(ctx: Context, private val dp: Float) : View(ctx) {
             Typeface.create("sans-serif-black", Typeface.NORMAL),
             Typeface.ITALIC
         )
-        paint.setShadowLayer(18f * dp, 0f, 0f, 0xCC3D7CFF.toInt())
     }
 
     fun setProgress(p: Float) {
@@ -58,13 +57,13 @@ class TitleView(ctx: Context, private val dp: Float) : View(ctx) {
     override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
         paint.textSize = 100f
         val wB = paint.measureText(lineB)
-        size = 100f * (w * 0.98f) / wB
+        size = 100f * w / wB
         paint.textSize = size
         val wA = paint.measureText(lineA)
-        xA = w - wA - w * 0.02f
-        xB = w * 0.01f
-        baseAy = h * 0.44f
-        baseBy = h * 0.96f
+        xA = w - wA
+        xB = 0f
+        baseAy = h * 0.42f
+        baseBy = h * 0.98f
     }
 
     override fun onDraw(c: Canvas) {
@@ -132,13 +131,13 @@ class SplashActivity : Activity() {
         glow = View(this)
         glow.background = GradientDrawable().apply {
             gradientType = GradientDrawable.RADIAL_GRADIENT
-            gradientRadius = 220f * dp
-            colors = intArrayOf(Color.parseColor("#663D7CFF"), Color.parseColor("#00000000"))
+            gradientRadius = 200f * dp
+            colors = intArrayOf(Color.parseColor("#553D7CFF"), Color.parseColor("#00000000"))
         }
         glow.alpha = 0f
         root.addView(
             glow,
-            FrameLayout.LayoutParams((440 * dp).toInt(), (440 * dp).toInt(), Gravity.CENTER)
+            FrameLayout.LayoutParams((400 * dp).toInt(), (400 * dp).toInt(), Gravity.CENTER)
         )
 
         wave = View(this)
@@ -162,8 +161,8 @@ class SplashActivity : Activity() {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.addView(logo, LinearLayout.LayoutParams((96 * dp).toInt(), (96 * dp).toInt()))
-        val tp = LinearLayout.LayoutParams((270 * dp).toInt(), (120 * dp).toInt())
+        row.addView(logo, LinearLayout.LayoutParams((84 * dp).toInt(), (84 * dp).toInt()))
+        val tp = LinearLayout.LayoutParams((190 * dp).toInt(), (80 * dp).toInt())
         tp.leftMargin = (8 * dp).toInt()
         row.addView(title, tp)
 
@@ -180,28 +179,54 @@ class SplashActivity : Activity() {
         play()
     }
 
-    // Убирает белую подложку у иконки и нижнюю плашку с подписью
+    // Вырезает иконку: белый фон убирается только снаружи, от краёв картинки
     private fun makeCleanLogo(): BitmapDrawable {
         val src = BitmapFactory.decodeResource(resources, R.drawable.app_icon)
+        val w = src.width
         val h = if (src.height > 600) (src.height * 0.66f).toInt() else src.height
-        val cut = Bitmap.createBitmap(src, 0, 0, src.width, h)
-        val w = cut.width
         val px = IntArray(w * h)
-        cut.getPixels(px, 0, w, 0, 0, w, h)
-        for (i in px.indices) {
+        src.getPixels(px, 0, w, 0, 0, w, h)
+
+        fun isWhite(i: Int): Boolean {
             val c = px[i]
             val r = Color.red(c)
             val g = Color.green(c)
             val b = Color.blue(c)
             val mx = maxOf(r, maxOf(g, b))
             val mn = minOf(r, minOf(g, b))
-            val gray = (mx - mn) < 28
-            val alpha = when {
-                gray && mn > 232 -> 0
-                gray && mn > 196 -> 255 * (232 - mn) / 36
-                else -> 255
+            return mn > 200 && (mx - mn) < 40
+        }
+
+        val bg = BooleanArray(w * h)
+        val queue = java.util.ArrayDeque<Int>()
+        fun mark(i: Int) {
+            if (!bg[i] && isWhite(i)) {
+                bg[i] = true
+                queue.add(i)
             }
-            px[i] = Color.argb(alpha, r, g, b)
+        }
+        for (x in 0 until w) {
+            mark(x)
+            mark((h - 1) * w + x)
+        }
+        for (y in 0 until h) {
+            mark(y * w)
+            mark(y * w + w - 1)
+        }
+        while (queue.isNotEmpty()) {
+            val i = queue.poll()
+            val x = i % w
+            val y = i / w
+            if (x > 0) mark(i - 1)
+            if (x < w - 1) mark(i + 1)
+            if (y > 0) mark(i - w)
+            if (y < h - 1) mark(i + w)
+        }
+
+        for (i in px.indices) {
+            val c = px[i]
+            val alpha = if (bg[i]) 0 else 255
+            px[i] = Color.argb(alpha, Color.red(c), Color.green(c), Color.blue(c))
         }
         return BitmapDrawable(resources, Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888))
     }
