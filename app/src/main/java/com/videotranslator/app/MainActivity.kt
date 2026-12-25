@@ -290,9 +290,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             return neuralReady && neural.loadedVoice == n
         }
         return ttsReady
-    }
-
-    override fun onInit(code: Int) {
+    }     override fun onInit(code: Int) {
         if (code != TextToSpeech.SUCCESS) {
             if (neuralNames.isEmpty()) {
                 errorText = "Ошибка запуска озвучки"
@@ -610,4 +608,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else if (full) {
             toggleFull()
         } else if (!playerMode && ui.web.canGoBack()) {
-            u
+            ui.web.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        Shared.onText = null
+        Shared.onPartial = null
+        Shared.onError = null
+        stopService(Intent(this, CaptureService::class.java))
+        if (::neural.isInitialized) {
+            neural.stop()
+        }
+        if (::tts.isInitialized) {
+            tts.stop()
+            tts.shutdown()
+        }
+        if (::translator.isInitialized) {
+            translator.close()
+        }
+        ui.controls.release()
+        exo.release()
+        ui.web.destroy()
+        super.onDestroy()
+    }
+}
