@@ -270,7 +270,10 @@ class MainActivity : Activity() {
         } else {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-        }    private fun toggle() {
+        }
+    }
+
+    private fun toggle() {
         if (translating) {
             stopTranslating()
             return
@@ -381,5 +384,4 @@ class MainActivity : Activity() {
         ui.web.destroy()
         super.onDestroy()
     }
-    }
-    }
+}
