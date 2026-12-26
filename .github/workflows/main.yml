@@ -57,6 +57,12 @@ jobs:
           ls -la app/src/main/assets/voices
           du -sh app/src/main/assets
 
+      - name: Get speech model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL --retry 3 -o app/src/main/assets/model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          ls -la app/src/main/assets/model.zip
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
