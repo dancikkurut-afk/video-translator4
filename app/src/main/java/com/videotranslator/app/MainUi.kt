@@ -51,8 +51,8 @@ class MainUi(private val a: Activity, val exo: ExoPlayer) {
     val holder = FrameLayout(a)
 
     val voiceCard = LinearLayout(a)
-    val voiceName = ui.text("Загружаю голоса...", 15f, Pal.TEXT, true)
-    val pitchChip = ui.text("Тембр Google: обычный", 12f, Pal.TEXT2)
+    val voiceName = ui.text("", 15f, Pal.TEXT, true)
+    val pitchChip = ui.text("", 12f, Pal.TEXT2)
     val previewBtn = ui.button("Проба голоса", Ic.PLAY, Pal.SURF, 0, Pal.TEXT, 36, 18)
     val toggleBtn = ui.button("Начать перевод", Ic.TRANSLATE, Pal.ACCENT, 0, Pal.TEXT, 56, 16)
     val settingsBtn = ui.button(
@@ -154,40 +154,6 @@ class MainUi(private val a: Activity, val exo: ExoPlayer) {
         sp.setMargins(dp(12), 0, dp(12), dp(88))
         holder.addView(subsBox, sp)
 
-        val micWrap = FrameLayout(a)
-        val oval = GradientDrawable()
-        oval.shape = GradientDrawable.OVAL
-        oval.setColor(Pal.SURF)
-        micWrap.background = oval
-        micWrap.addView(
-            ui.icon(Ic.MIC, Pal.ACCENT, 22),
-            FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER)
-        )
-
-        val col = LinearLayout(a)
-        col.orientation = LinearLayout.VERTICAL
-        voiceName.maxLines = 1
-        voiceName.ellipsize = TextUtils.TruncateAt.END
-        col.addView(ui.text("Голос озвучки", 12f, Pal.TEXT2))
-        col.addView(voiceName)
-
-        voiceCard.orientation = LinearLayout.HORIZONTAL
-        voiceCard.gravity = Gravity.CENTER_VERTICAL
-        voiceCard.background = ui.bg(Pal.CARD, 16)
-        voiceCard.setPadding(dp(14), dp(12), dp(14), dp(12))
-        voiceCard.isClickable = true
-        ui.press(voiceCard)
-        voiceCard.addView(micWrap, LinearLayout.LayoutParams(dp(40), dp(40)))
-        val cp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        cp.setMargins(dp(12), 0, dp(8), 0)
-        voiceCard.addView(col, cp)
-        voiceCard.addView(ui.icon(Ic.CHEVRON, Pal.TEXT2, 22))
-
-        pitchChip.background = ui.bg(Pal.SURF, 18)
-        pitchChip.setPadding(dp(14), dp(9), dp(14), dp(9))
-        pitchChip.isClickable = true
-        ui.press(pitchChip)
-
         infoCard.orientation = LinearLayout.HORIZONTAL
         infoCard.gravity = Gravity.CENTER_VERTICAL
         infoCard.background = ui.bg(Pal.SURF, 14, Pal.DIV, 1)
@@ -200,6 +166,8 @@ class MainUi(private val a: Activity, val exo: ExoPlayer) {
         statusLine.gravity = Gravity.CENTER
 
         panel.orientation = LinearLayout.VERTICAL
+        panel.addView(infoCard, lpTop(12))
+        panel.addView(statusLine, lpTop(10))
         panel.addView(toggleBtn.root, lpTop(12))
 
         side.isVerticalScrollBarEnabled = false
@@ -214,9 +182,8 @@ class MainUi(private val a: Activity, val exo: ExoPlayer) {
 
         installInsets()
         layout(false)
-    }
-
-    private fun lpTop(top: Int): LinearLayout.LayoutParams {
+        intro()
+    }    private fun lpTop(top: Int): LinearLayout.LayoutParams {
         val p = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -343,5 +310,37 @@ class MainUi(private val a: Activity, val exo: ExoPlayer) {
             applyPadding()
             ins
         }
+    }
+
+    private fun intro() {
+        a.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Pal.BG))
+        val ov = android.view.animation.OvershootInterpolator(1.1f)
+
+        urlBar.translationY = -dp(40).toFloat()
+        urlBar.alpha = 0f
+        urlBar.animate().translationY(0f).alpha(1f)
+            .setStartDelay(60L).setDuration(380L).setInterpolator(ov).start()
+
+        val modes = listOf(modePlayer.box, modeBrowser.box, modeFile.box, modeFull.box)
+        for ((i, v) in modes.withIndex()) {
+            v.alpha = 0f
+            v.scaleX = 0.4f
+            v.scaleY = 0.4f
+            v.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                .setStartDelay(200L + i * 90L).setDuration(400L)
+                .setInterpolator(ov).start()
+        }
+
+        holder.alpha = 0f
+        holder.scaleX = 0.92f
+        holder.scaleY = 0.92f
+        holder.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setStartDelay(420L).setDuration(460L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+
+        toggleBtn.root.translationY = dp(60).toFloat()
+        toggleBtn.root.alpha = 0f
+        toggleBtn.root.animate().translationY(0f).alpha(1f)
+            .setStartDelay(640L).setDuration(400L).setInterpolator(ov).start()
     }
 }
