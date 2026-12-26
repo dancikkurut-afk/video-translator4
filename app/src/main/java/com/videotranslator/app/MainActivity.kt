@@ -134,7 +134,6 @@ class MainActivity : Activity() {
             .build()
         translator = Translation.getClient(options)
         subs = SubsController(ui, translator) { _ -> }
-        subs.showSubs = true
         translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener {
                 transReady = true
