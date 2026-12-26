@@ -70,6 +70,10 @@ class MainActivity : Activity() {
         ui.subRu.maxLines = 2
         ui.subRu.textSize = sizes[sizeIdx]
         ui.subsBox.setBackgroundColor(0x00000000)
+        val pad = (8 * resources.displayMetrics.density).toInt()
+        ui.subRu.setBackgroundColor(Color.argb(190, 0, 0, 0))
+        ui.subRu.setTextColor(Color.WHITE)
+        ui.subRu.setPadding(pad, pad / 2, pad, pad / 2)
 
         addSizeRow()
 
