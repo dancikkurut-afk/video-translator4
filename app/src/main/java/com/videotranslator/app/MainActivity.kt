@@ -270,5 +270,116 @@ class MainActivity : Activity() {
         } else {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }    private fun toggle() {
+        if (translating) {
+            stopTranslating()
+            return
         }
+        if (!transReady || !voskReady) {
+            updateStatus()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            return
+        }
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        @Suppress("DEPRECATION")
+        startActivityForResult(mpm.createScreenCaptureIntent(), 2)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1) {
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            ) {
+                toggle()
+            } else {
+                say("Без разрешения на звук перевод не работает", 2)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 2) {
+            if (resultCode == RESULT_OK && data != null) {
+                errorText = null
+                val i = Intent(this, CaptureService::class.java)
+                    .putExtra("resultCode", resultCode)
+                    .putExtra("data", data)
+                startForegroundService(i)
+                translating = true
+                ui.setTranslating(true)
+                say("Слушаю звук и перевожу...", 1)
+            } else {
+                say("Доступ к звуку не разрешён", 2)
+            }
+        } else if (requestCode == 3) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                showMode(true)
+                playVideo(uri)
+            }
+        }
+    }
+
+    private fun stopTranslating() {
+        stopService(Intent(this, CaptureService::class.java))
+        translating = false
+        ui.setTranslating(false)
+        if (::subs.isInitialized) subs.clear()
+        updateStatus()
+    }
+
+    private fun hideCustom() {
+        val v = customView ?: return
+        customView = null
+        ui.holder.removeView(v)
+        customCallback?.onCustomViewHidden()
+        customCallback = null
+        if (customEnteredFull && full) {
+            toggleFull()
+        }
+        customEnteredFull = false
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ui.layout(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (customView != null) {
+            hideCustom()
+        } else if (full) {
+            toggleFull()
+        } else if (!playerMode && ui.web.canGoBack()) {
+            ui.web.goBack()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        Shared.onText = null
+        Shared.onPartial = null
+        Shared.onError = null
+        stopService(Intent(this, CaptureService::class.java))
+        if (::translator.isInitialized) translator.close()
+        ui.controls.release()
+        exo.release()
+        ui.web.destroy()
+        super.onDestroy()
+    }
+    }
     }
