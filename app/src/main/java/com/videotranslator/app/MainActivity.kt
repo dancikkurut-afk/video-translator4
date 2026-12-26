@@ -10,12 +10,11 @@ import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -32,6 +31,7 @@ class MainActivity : Activity() {
     private lateinit var exo: ExoPlayer
     private lateinit var translator: Translator
     private lateinit var subs: SubsController
+    private lateinit var sizeBtn: Btn
 
     private var transReady = false
     private var voskReady = false
@@ -43,10 +43,16 @@ class MainActivity : Activity() {
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
 
+    private var sizeIdx = 1
+    private val sizes = floatArrayOf(15f, 19f, 24f)
+    private val sizeNames = listOf("Малый", "Средний", "Крупный")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Pal.BG
         window.navigationBarColor = Pal.BG
+
+        sizeIdx = getSharedPreferences("prefs", MODE_PRIVATE).getInt("subSize", 1)
 
         exo = ExoPlayer.Builder(this).build()
         exo.addListener(object : Player.Listener {
@@ -60,8 +66,12 @@ class MainActivity : Activity() {
         setContentView(ui.root)
 
         ui.subEn.visibility = View.GONE
-        ui.subRu.setShadowLayer(6f, 0f, 2f, Color.BLACK)
+        ui.subRu.setShadowLayer(4f, 0f, 2f, Color.BLACK)
+        ui.subRu.maxLines = 2
+        ui.subRu.textSize = sizes[sizeIdx]
         ui.subsBox.setBackgroundColor(0x00000000)
+
+        addSizeRow()
 
         ui.openBtn.root.setOnClickListener { openUrl() }
         ui.urlInput.setOnEditorActionListener { _, _, _ ->
@@ -73,8 +83,6 @@ class MainActivity : Activity() {
         ui.modeFile.box.setOnClickListener { pickFile() }
         ui.modeFull.box.setOnClickListener { toggleFull() }
         ui.toggleBtn.root.setOnClickListener { toggle() }
-        ui.settingsBtn.root.setOnClickListener { openVoiceSettings() }
-        ui.previewBtn.root.setOnClickListener { say("Озвучка отключена, включены только субтитры") }
 
         val web = ui.web
         web.settings.javaScriptEnabled = true
@@ -93,7 +101,7 @@ class MainActivity : Activity() {
                     toggleFull()
                     customEnteredFull = true
                 }
-                val lp = FrameLayout.LayoutParams(
+                val lp = android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
@@ -108,14 +116,10 @@ class MainActivity : Activity() {
         showMode(true)
 
         Shared.onText = { en ->
-            runOnUiThread {
-                if (::subs.isInitialized) subs.finalText(en)
-            }
+            runOnUiThread { subs.finalText(en) }
         }
         Shared.onPartial = { en ->
-            runOnUiThread {
-                if (::subs.isInitialized) subs.partial(en)
-            }
+            runOnUiThread { subs.partial(en) }
         }
         Shared.onError = { msg ->
             runOnUiThread {
@@ -130,6 +134,7 @@ class MainActivity : Activity() {
             .build()
         translator = Translation.getClient(options)
         subs = SubsController(ui, translator) { _ -> }
+        subs.showSubs = true
         translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener {
                 transReady = true
@@ -142,6 +147,26 @@ class MainActivity : Activity() {
 
         prepareVosk()
         updateStatus()
+    }
+
+    private fun addSizeRow() {
+        sizeBtn = Ui(this).button(
+            "Шрифт: " + sizeNames[sizeIdx], Ic.TRANSLATE, Pal.SURF, 0, Pal.TEXT, 40, 14
+        )
+        sizeBtn.root.setOnClickListener { nextSize() }
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        lp.topMargin = (12 * resources.displayMetrics.density).toInt()
+        ui.panel.addView(sizeBtn.root, 0, lp)
+    }
+
+    private fun nextSize() {
+        sizeIdx = (sizeIdx + 1) % 3
+        getSharedPreferences("prefs", MODE_PRIVATE).edit().putInt("subSize", sizeIdx).apply()
+        ui.subRu.textSize = sizes[sizeIdx]
+        sizeBtn.label.text = "Шрифт: " + sizeNames[sizeIdx]
     }
 
     private fun say(text: String, kind: Int = 0) {
@@ -246,136 +271,4 @@ class MainActivity : Activity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
-    }    private fun toggle() {
-        if (translating) {
-            stopTranslating()
-            return
-        }
-        if (!transReady || !voskReady) {
-            updateStatus()
-            return
-        }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            return
-        }
-        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        @Suppress("DEPRECATION")
-        startActivityForResult(mpm.createScreenCaptureIntent(), 2)
     }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 1) {
-            if (grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            ) {
-                toggle()
-            } else {
-                say("Без разрешения на звук перевод не работает", 2)
-            }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 2) {
-            if (resultCode == RESULT_OK && data != null) {
-                errorText = null
-                val i = Intent(this, CaptureService::class.java)
-                    .putExtra("resultCode", resultCode)
-                    .putExtra("data", data)
-                startForegroundService(i)
-                translating = true
-                ui.setTranslating(true)
-                say("Слушаю звук и перевожу...", 1)
-            } else {
-                say("Доступ к звуку не разрешён", 2)
-            }
-        } else if (requestCode == 3) {
-            val uri = data?.data
-            if (resultCode == RESULT_OK && uri != null) {
-                showMode(true)
-                playVideo(uri)
-            }
-        }
-    }
-
-    private fun stopTranslating() {
-        stopService(Intent(this, CaptureService::class.java))
-        translating = false
-        ui.setTranslating(false)
-        if (::subs.isInitialized) subs.clear()
-        setMovieVolume()
-        updateStatus()
-    }
-
-    private fun setMovieVolume() {
-        if (::exo.isInitialized) {
-            exo.volume = 1f
-        }
-        ui.web.evaluateJavascript(
-            "document.querySelectorAll('video').forEach(function(x){x.volume=1;})",
-            null
-        )
-    }
-
-    private fun openVoiceSettings() {
-        try {
-            startActivity(Intent("com.android.settings.TTS_SETTINGS"))
-        } catch (e: Exception) {
-            startActivity(Intent(Settings.ACTION_SETTINGS))
-        }
-    }
-
-    private fun hideCustom() {
-        val v = customView ?: return
-        customView = null
-        ui.holder.removeView(v)
-        customCallback?.onCustomViewHidden()
-        customCallback = null
-        if (customEnteredFull && full) {
-            toggleFull()
-        }
-        customEnteredFull = false
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        ui.layout(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
-    }
-
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (customView != null) {
-            hideCustom()
-        } else if (full) {
-            toggleFull()
-        } else if (!playerMode && ui.web.canGoBack()) {
-            ui.web.goBack()
-        } else {
-            super.onBackPressed()
-        }
-    }
-
-    override fun onDestroy() {
-        Shared.onText = null
-        Shared.onPartial = null
-        Shared.onError = null
-        stopService(Intent(this, CaptureService::class.java))
-        if (::translator.isInitialized) {
-            translator.close()
-        }
-        ui.controls.release()
-        exo.release()
-        ui.web.destroy()
-        super.onDestroy()
-    }
-}
