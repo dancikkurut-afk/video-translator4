@@ -93,8 +93,8 @@ class CaptureService : Service() {
 
             thread = Thread {
                 val buf = ByteArray(2048)
-                var lastPartial = ""
-                var lastEmit = 0L
+                // Время, когда началась текущая фраза (0 = фразы пока нет)
+                var phraseStart = 0L
                 try {
                     while (running) {
                         val n = rec.read(buf, 0, buf.size)
@@ -104,23 +104,27 @@ class CaptureService : Service() {
                         }
                         if (n == 0) continue
 
+                        val now = System.currentTimeMillis()
+
                         if (recognizer.acceptWaveForm(buf, n)) {
-                            // Фраза закончилась: отдаём её целиком
+                            // Распознаватель сам поставил точку: отдаём всё предложение
                             val text = JSONObject(recognizer.result).optString("text")
                             if (words(text).isNotEmpty()) {
                                 Shared.onText?.invoke(text)
                             }
-                            lastPartial = ""
+                            phraseStart = 0L
                         } else {
-                            // Фраза ещё говорится: показываем её текущий вариант
-                            val text = JSONObject(recognizer.partialResult).optString("partial")
-                            if (words(text).isNotEmpty() && text != lastPartial) {
-                                val now = System.currentTimeMillis()
-                                if (now - lastEmit >= 250L) {
-                                    lastPartial = text
-                                    lastEmit = now
-                                    Shared.onPartial?.invoke(text)
+                            val partial = JSONObject(recognizer.partialResult).optString("partial")
+                            if (words(partial).isNotEmpty() && phraseStart == 0L) {
+                                phraseStart = now
+                            }
+                            // Если без пауз говорят дольше 7 секунд, отдаём то, что уже распознано
+                            if (phraseStart != 0L && now - phraseStart > 7000L) {
+                                val text = JSONObject(recognizer.finalResult).optString("text")
+                                if (words(text).isNotEmpty()) {
+                                    Shared.onText?.invoke(text)
                                 }
+                                phraseStart = 0L
                             }
                         }
                     }
