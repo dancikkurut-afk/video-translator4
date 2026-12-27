@@ -93,7 +93,6 @@ class CaptureService : Service() {
 
             thread = Thread {
                 val buf = ByteArray(2048)
-                var sentWords = 0
                 var lastPartial = ""
                 var lastEmit = 0L
                 try {
@@ -106,27 +105,21 @@ class CaptureService : Service() {
                         if (n == 0) continue
 
                         if (recognizer.acceptWaveForm(buf, n)) {
-                            val all = words(JSONObject(recognizer.result).optString("text"))
-                            if (all.size > sentWords) {
-                                Shared.onText?.invoke(all.drop(sentWords).joinToString(" "))
+                            // Фраза закончилась: отдаём её целиком
+                            val text = JSONObject(recognizer.result).optString("text")
+                            if (words(text).isNotEmpty()) {
+                                Shared.onText?.invoke(text)
                             }
-                            sentWords = 0
                             lastPartial = ""
                         } else {
-                            val all = words(
-                                JSONObject(recognizer.partialResult).optString("partial")
-                            )
-                            if (all.size - sentWords >= 8) {
-                                Shared.onText?.invoke(all.drop(sentWords).joinToString(" "))
-                                sentWords = all.size
-                                lastPartial = ""
-                            } else if (all.size > sentWords) {
-                                val tail = all.drop(sentWords).joinToString(" ")
+                            // Фраза ещё говорится: показываем её текущий вариант
+                            val text = JSONObject(recognizer.partialResult).optString("partial")
+                            if (words(text).isNotEmpty() && text != lastPartial) {
                                 val now = System.currentTimeMillis()
-                                if (tail != lastPartial && now - lastEmit >= 250L) {
-                                    lastPartial = tail
+                                if (now - lastEmit >= 250L) {
+                                    lastPartial = text
                                     lastEmit = now
-                                    Shared.onPartial?.invoke(tail)
+                                    Shared.onPartial?.invoke(text)
                                 }
                             }
                         }
