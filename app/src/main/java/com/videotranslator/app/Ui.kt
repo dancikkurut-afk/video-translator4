@@ -1,173 +1,103 @@
 package com.videotranslator.app
-
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
-import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioPlaybackCaptureConfiguration
-import android.media.AudioRecord
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
-import android.os.IBinder
-import org.json.JSONObject
-import org.vosk.Model
-import org.vosk.Recognizer
-
-object Shared {
-    @Volatile var model: Model? = null
-    @Volatile var onText: ((String) -> Unit)? = null
-    @Volatile var onPartial: ((String) -> Unit)? = null
-    @Volatile var onError: ((String) -> Unit)? = null
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+object Pal {
+    val BG = 0xFF12141A.toInt()
+    val CARD = 0xFF1D2029.toInt()
+    val SURF = 0xFF252A38.toInt()
+    val ACCENT = 0xFF8B72FF.toInt()
+    val TEXT = 0xFFFFFFFF.toInt()
+    val TEXT2 = 0xFF9298A8.toInt()
+    val OK = 0xFF42D6A4.toInt()
+    val DIV = 0xFF303543.toInt()
+    val ACCENT_SOFT = 0x388B72FF
 }
-
-class CaptureService : Service() {
-
-    private var projection: MediaProjection? = null
-    private var thread: Thread? = null
-
-    @Volatile
-    private var running = false
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    private fun words(s: String): List<String> {
-        return s.split(" ").filter { it.isNotBlank() }
+class Btn(val root: LinearLayout, val icon: ImageView, val label: TextView) {
+    fun tint(color: Int) {
+        label.setTextColor(color)
+        (icon.drawable as IconDrawable).recolor(color)
     }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
-            stopSelf()
-            return START_NOT_STICKY
+    fun setKind(k: Ic) {
+        (icon.drawable as IconDrawable).set(k)
+    }
+}
+class Ui(val ctx: Context) {
+    private val density = ctx.resources.displayMetrics.density
+    fun dp(v: Int): Int = (v * density + 0.5f).toInt()
+    fun bg(
+        color: Int,
+        radiusDp: Int,
+        strokeColor: Int = 0,
+        strokeDp: Int = 0
+    ): GradientDrawable {
+        val g = GradientDrawable()
+        g.setColor(color)
+        g.cornerRadius = dp(radiusDp).toFloat()
+        if (strokeDp > 0) {
+            g.setStroke(dp(strokeDp), strokeColor)
         }
-
-        startAsForeground()
-
-        val resultCode = intent.getIntExtra("resultCode", 0)
-        @Suppress("DEPRECATION")
-        val data = intent.getParcelableExtra<Intent>("data")
-        val model = Shared.model
-
-        if (data == null || model == null) {
-            Shared.onError?.invoke("Нет доступа к звуку или модель речи не загружена")
-            stopSelf()
-            return START_NOT_STICKY
+        return g
+    }
+    fun icon(kind: Ic, color: Int, sizeDp: Int): ImageView {
+        val v = ImageView(ctx)
+        v.setImageDrawable(IconDrawable(kind, color))
+        v.layoutParams = ViewGroup.LayoutParams(dp(sizeDp), dp(sizeDp))
+        return v
+    }
+    fun text(s: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView {
+        val t = TextView(ctx)
+        t.text = s
+        t.textSize = sizeSp
+        t.setTextColor(color)
+        if (bold) {
+            t.setTypeface(t.typeface, Typeface.BOLD)
         }
-
-        try {
-            val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val proj = mpm.getMediaProjection(resultCode, data)
-            proj.registerCallback(object : MediaProjection.Callback() {}, null)
-            projection = proj
-
-            val config = AudioPlaybackCaptureConfiguration.Builder(proj)
-                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                .build()
-
-            val format = AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(16000)
-                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                .build()
-
-            val minBuf = AudioRecord.getMinBufferSize(
-                16000,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-
-            val rec = AudioRecord.Builder()
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(minBuf, 16384))
-                .setAudioPlaybackCaptureConfig(config)
-                .build()
-
-            val recognizer = Recognizer(model, 16000.0f)
-            rec.startRecording()
-            running = true
-
-            thread = Thread {
-                val buf = ByteArray(2048)
-                // Время, когда началась текущая фраза (0 = фразы пока нет)
-                var phraseStart = 0L
-                try {
-                    while (running) {
-                        val n = rec.read(buf, 0, buf.size)
-                        if (n < 0) {
-                            Shared.onError?.invoke("Ошибка чтения звука: $n")
-                            break
-                        }
-                        if (n == 0) continue
-
-                        val now = System.currentTimeMillis()
-
-                        if (recognizer.acceptWaveForm(buf, n)) {
-                            // Распознаватель сам поставил точку: отдаём всё предложение
-                            val text = JSONObject(recognizer.result).optString("text")
-                            if (words(text).isNotEmpty()) {
-                                Shared.onText?.invoke(text)
-                            }
-                            phraseStart = 0L
-                        } else {
-                            val partial = JSONObject(recognizer.partialResult).optString("partial")
-                            if (words(partial).isNotEmpty() && phraseStart == 0L) {
-                                phraseStart = now
-                            }
-                            // Если без пауз говорят дольше 7 секунд, отдаём то, что уже распознано
-                            if (phraseStart != 0L && now - phraseStart > 7000L) {
-                                val text = JSONObject(recognizer.finalResult).optString("text")
-                                if (words(text).isNotEmpty()) {
-                                    Shared.onText?.invoke(text)
-                                }
-                                phraseStart = 0L
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    Shared.onError?.invoke("Ошибка звука: " + e.message)
-                } finally {
-                    try {
-                        rec.stop()
-                    } catch (e: Exception) {
-                    }
-                    rec.release()
-                    recognizer.close()
-                }
+        return t
+    }
+    fun press(v: View) {
+        v.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN ->
+                    view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(80).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
             }
-            thread?.start()
-        } catch (e: Exception) {
-            Shared.onError?.invoke("Не удалось запустить перехват звука: " + e.message)
-            stopSelf()
+            false
         }
-
-        return START_NOT_STICKY
     }
-
-    private fun startAsForeground() {
-        val channelId = "capture"
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(channelId, "Перевод", NotificationManager.IMPORTANCE_LOW)
-        )
-        val n = Notification.Builder(this, channelId)
-            .setContentTitle("Video Translator")
-            .setContentText("Перевод звука работает")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-    }
-
-    override fun onDestroy() {
-        running = false
-        try {
-            projection?.stop()
-        } catch (e: Exception) {
+    fun button(
+        label: String,
+        kind: Ic?,
+        fill: Int,
+        stroke: Int,
+        textColor: Int,
+        heightDp: Int,
+        radiusDp: Int
+    ): Btn {
+        val row = LinearLayout(ctx)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER
+        row.background = bg(fill, radiusDp, stroke, if (stroke != 0) 1 else 0)
+        row.minimumHeight = dp(heightDp)
+        row.setPadding(dp(16), 0, dp(16), 0)
+        val ic = icon(kind ?: Ic.PLAY, textColor, 20)
+        if (kind == null) {
+            ic.visibility = View.GONE
         }
-        super.onDestroy()
+        val tv = text(label, 14f, textColor, true)
+        tv.setPadding(if (kind == null) 0 else dp(8), 0, 0, 0)
+        row.addView(ic)
+        row.addView(tv)
+        row.isClickable = true
+        press(row)
+        return Btn(row, ic, tv)
     }
 }
