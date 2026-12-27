@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     private var errorText: String? = null
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
+    private var subShown = false
 
     private var sizeIdx = 1
     private val sizes = floatArrayOf(15f, 19f, 24f)
@@ -74,6 +75,25 @@ class MainActivity : Activity() {
         ui.subRu.setBackgroundColor(Color.argb(190, 0, 0, 0))
         ui.subRu.setTextColor(Color.WHITE)
         ui.subRu.setPadding(pad, pad / 2, pad, pad / 2)
+
+        ui.subRu.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val has = !s.isNullOrEmpty()
+                if (has && !subShown) {
+                    ui.subRu.animate().cancel()
+                    ui.subRu.alpha = 0f
+                    ui.subRu.animate().alpha(1f).setDuration(250).start()
+                } else if (!has && subShown) {
+                    ui.subRu.animate().cancel()
+                    ui.subRu.animate().alpha(0f).setDuration(200).start()
+                }
+                subShown = has
+            }
+
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
 
         addSizeRow()
 
