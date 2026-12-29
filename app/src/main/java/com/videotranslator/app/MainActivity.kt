@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -44,6 +45,8 @@ class MainActivity : Activity() {
     private var customCallback: WebChromeClient.CustomViewCallback? = null
     private var subShown = false
 
+    private var captureStart = 0L
+
     private var sizeIdx = 1
     private val sizes = floatArrayOf(15f, 19f, 24f)
     private val sizeNames = listOf("Малый", "Средний", "Крупный")
@@ -53,7 +56,8 @@ class MainActivity : Activity() {
         window.statusBarColor = Pal.BG
         window.navigationBarColor = Pal.BG
 
-        sizeIdx = getSharedPreferences("prefs", MODE_PRIVATE).getInt("subSize", 1)
+        sizeIdx = getSharedPreferences("prefs", MODE_PRIVATE)
+            .getInt("subSize", 1)
 
         exo = ExoPlayer.Builder(this).build()
         exo.addListener(object : Player.Listener {
@@ -71,15 +75,20 @@ class MainActivity : Activity() {
         ui.subRu.maxLines = 2
         ui.subRu.textSize = sizes[sizeIdx]
         ui.subsBox.setBackgroundColor(0x00000000)
+
         val pad = (8 * resources.displayMetrics.density).toInt()
         ui.subRu.setBackgroundColor(Color.argb(190, 0, 0, 0))
         ui.subRu.setTextColor(Color.WHITE)
         ui.subRu.setPadding(pad, pad / 2, pad, pad / 2)
 
         ui.subRu.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
 
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
                 val has = !s.isNullOrEmpty()
                 if (has && !subShown) {
                     ui.subRu.animate().cancel()
@@ -102,6 +111,7 @@ class MainActivity : Activity() {
             openUrl()
             true
         }
+
         ui.modePlayer.box.setOnClickListener { showMode(true) }
         ui.modeBrowser.box.setOnClickListener { showMode(false) }
         ui.modeFile.box.setOnClickListener { pickFile() }
@@ -113,6 +123,7 @@ class MainActivity : Activity() {
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
         web.webViewClient = WebViewClient()
+
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowCustomView(
                 view: View?,
@@ -121,15 +132,20 @@ class MainActivity : Activity() {
                 if (view == null) return
                 customView = view
                 customCallback = callback
+
                 if (!full) {
                     toggleFull()
                     customEnteredFull = true
                 }
+
                 val lp = android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                ui.holder.addView(view, ui.holder.indexOfChild(ui.subsBox), lp)
+
+                ui.holder.addView(
+                    view, ui.holder.indexOfChild(ui.subsBox), lp
+                )
             }
 
             override fun onHideCustomView() {
@@ -140,11 +156,19 @@ class MainActivity : Activity() {
         showMode(true)
 
         Shared.onText = { en ->
-            runOnUiThread { subs.finalText(en) }
+            val now = SystemClock.elapsedRealtime() - captureStart
+            Transcript.add(en, now.coerceAtLeast(0L))
+
+            runOnUiThread {
+                subs.finalText(en)
+                say("Слушаю звук и перевожу... ${Transcript.count()}", 1)
+            }
         }
+
         Shared.onPartial = { en ->
             runOnUiThread { subs.partial(en) }
         }
+
         Shared.onError = { msg ->
             runOnUiThread {
                 errorText = msg
@@ -156,8 +180,10 @@ class MainActivity : Activity() {
             .setSourceLanguage(TranslateLanguage.ENGLISH)
             .setTargetLanguage(TranslateLanguage.RUSSIAN)
             .build()
+
         translator = Translation.getClient(options)
         subs = SubsController(ui, translator) { _ -> }
+
         translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
             .addOnSuccessListener {
                 transReady = true
@@ -174,20 +200,26 @@ class MainActivity : Activity() {
 
     private fun addSizeRow() {
         sizeBtn = Ui(this).button(
-            "Шрифт: " + sizeNames[sizeIdx], Ic.TRANSLATE, Pal.SURF, 0, Pal.TEXT, 40, 14
+            "Шрифт: " + sizeNames[sizeIdx],
+            Ic.TRANSLATE, Pal.SURF, 0, Pal.TEXT, 40, 14
         )
+
         sizeBtn.root.setOnClickListener { nextSize() }
+
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
+
         lp.topMargin = (12 * resources.displayMetrics.density).toInt()
         ui.panel.addView(sizeBtn.root, 0, lp)
     }
 
     private fun nextSize() {
         sizeIdx = (sizeIdx + 1) % 3
-        getSharedPreferences("prefs", MODE_PRIVATE).edit().putInt("subSize", sizeIdx).apply()
+        getSharedPreferences("prefs", MODE_PRIVATE)
+            .edit().putInt("subSize", sizeIdx).apply()
+
         ui.subRu.textSize = sizes[sizeIdx]
         sizeBtn.label.text = "Шрифт: " + sizeNames[sizeIdx]
     }
@@ -201,25 +233,30 @@ class MainActivity : Activity() {
             val err = VoskLoader.load(this) { msg ->
                 runOnUiThread { say(msg) }
             }
+
             if (err == null) {
                 voskReady = true
             } else {
                 errorText = err
             }
+
             runOnUiThread { updateStatus() }
         }.start()
     }
 
     private fun updateStatus() {
         if (translating) return
+
         val err = errorText
         if (err != null) {
             say(err, 2)
             return
         }
+
         val missing = ArrayList<String>()
         if (!transReady) missing.add("словарь перевода")
         if (!voskReady) missing.add("модель речи")
+
         if (missing.isEmpty()) {
             say("Готово. Включи видео и нажми «Начать перевод».", 1)
         } else {
@@ -233,6 +270,7 @@ class MainActivity : Activity() {
         ui.web.visibility = if (player) View.GONE else View.VISIBLE
         ui.controls.view.visibility = if (player) View.VISIBLE else View.GONE
         ui.setActiveMode(player)
+
         if (player) {
             ui.urlInput.hint = "Прямая ссылка на видео (mp4, m3u8)"
         } else {
@@ -254,6 +292,7 @@ class MainActivity : Activity() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
         i.addCategory(Intent.CATEGORY_OPENABLE)
         i.type = "video/*"
+
         @Suppress("DEPRECATION")
         startActivityForResult(i, 3)
     }
@@ -277,6 +316,7 @@ class MainActivity : Activity() {
                 "https://www.google.com/search?q=" + Uri.encode(u)
             }
         }
+
         ui.web.loadUrl(u)
     }
 
@@ -284,6 +324,7 @@ class MainActivity : Activity() {
     private fun toggleFull() {
         full = !full
         ui.setFull(full)
+
         if (full) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             window.decorView.systemUiVisibility =
@@ -301,17 +342,22 @@ class MainActivity : Activity() {
             stopTranslating()
             return
         }
+
         if (!transReady || !voskReady) {
             updateStatus()
             return
         }
+
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
         }
-        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE)
+            as MediaProjectionManager
+
         @Suppress("DEPRECATION")
         startActivityForResult(mpm.createScreenCaptureIntent(), 2)
     }
@@ -322,6 +368,7 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+
         if (requestCode == 1) {
             if (grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -334,14 +381,21 @@ class MainActivity : Activity() {
     }
 
     @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    override fun onActivityResult(
+        requestCode: Int, resultCode: Int, data: Intent?
+    ) {
         super.onActivityResult(requestCode, resultCode, data)
+
         if (requestCode == 2) {
             if (resultCode == RESULT_OK && data != null) {
                 errorText = null
+                captureStart = SystemClock.elapsedRealtime()
+                Transcript.clear()
+
                 val i = Intent(this, CaptureService::class.java)
                     .putExtra("resultCode", resultCode)
                     .putExtra("data", data)
+
                 startForegroundService(i)
                 translating = true
                 ui.setTranslating(true)
@@ -372,9 +426,11 @@ class MainActivity : Activity() {
         ui.holder.removeView(v)
         customCallback?.onCustomViewHidden()
         customCallback = null
+
         if (customEnteredFull && full) {
             toggleFull()
         }
+
         customEnteredFull = false
     }
 
@@ -400,11 +456,15 @@ class MainActivity : Activity() {
         Shared.onText = null
         Shared.onPartial = null
         Shared.onError = null
+
         stopService(Intent(this, CaptureService::class.java))
+
         if (::translator.isInitialized) translator.close()
+
         ui.controls.release()
         exo.release()
         ui.web.destroy()
+
         super.onDestroy()
     }
 }
